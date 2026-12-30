@@ -171,6 +171,21 @@ class GrammarOff(Fixture, unittest.TestCase):
         self.assertEqual(unguarded, CALL + "get_weather" + KEY)
         self.assertEqual(guarded, CALL + "get_weather")
 
+    def test_mistral5_normalized_strict_mcp_tool_keeps_its_name_and_schema(self):
+        from serve.api.responses import request_tools
+        from serve.frontend import forced_call
+        from serve.models.mistral5 import ARGS, CALL, Mistral5
+        choice = {"type": "function", "name": "get_weather"}
+        fn = {"type": "function", "name": "get_weather", "description": "weather", "inputSchema": FN["parameters"]}
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                item = {"type": "additional_tools", "tools": [{**fn, "strict": strict}]}
+                tools, _, _ = request_tools({"input": [item]})
+                offered, opening = forced_call(choice, tools, Mistral5().forced_opening)
+                self.assertEqual(opening, CALL + "get_weather" + ARGS)
+                spec = self.svc.grammar_for(offered, choice, None, None)
+                self.assertEqual(spec, {"kind": "tools", "tools": [STRICT_TOOL], "tool_choice": choice} if strict else None)
+
     def test_chat_outer_strict_tool_keeps_parameters_closed(self):
         inner = dict(FN)
         _, normalized, _ = openai_to_messages({

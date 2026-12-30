@@ -169,6 +169,7 @@ void ExpertTier::issue_peer(int layer, int pieces) {
 }
 
 void ExpertTier::issue_range(int layer_lo, int layer_hi, int pieces) {
+    if (tier_failed_) return;
     const auto fail_cuda = [&](const char* op, cudaError_t ce) {
         if (ce == cudaSuccess) return false;
         basalt::log::error(s_.area.c_str(), "tier issue %s: %s", op, cudaGetErrorString(ce));

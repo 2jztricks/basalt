@@ -244,11 +244,12 @@ class MediaFile(os.PathLike):
                 info = os.fstat(f.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size != self.size:
                     return media
+                verified = {}    # repeated pictures can share one verified copy of the bytes in memory
                 for i, (offset, size) in self.spans.items():
                     f.seek(offset)
                     blob = f.read(size)
                     if len(blob) == size and hashlib.sha256(blob).hexdigest() == media[i].digest:
-                        media[i] = media[i]._replace(blob=blob)
+                        media[i] = media[i]._replace(blob=verified.setdefault(media[i].digest, blob))
         except OSError:
             pass       # gather any rows we could not verify
         return media

@@ -80,7 +80,11 @@ public:
     model::KvFormats kv_formats() const override { return {{"fp8"}, {"int8"}}; }
     bool kv_resident_host() const override { return true; }
     // --draft-vocab: the MTP head's tokens; --diag-tensor-link: the tensor pair's link
-    bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model::FlagArgs&, program::CommonOptions&, int&) const override {
+    bool apply_flag(const model::FlagRow& row, const model::FlagValue& value, model::FlagArgs&, program::CommonOptions& o, int&) const override {
+        if (row.id == model::Flag::vision_stream) {
+            o.vision_stream = true;
+            return true;
+        }
         if (row.id == model::Flag::draft_vocab) {
             draft_vocab_file() = value.text;
             return true;

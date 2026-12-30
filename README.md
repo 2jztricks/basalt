@@ -1,160 +1,94 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/basalt-lockup-dark.png"><img src="assets/basalt-lockup-light.png" alt="Basalt" width="480"></picture></p>
+# Basalt Nano · 0.12.0.3
 
-Basalt is a local inference engine for large language models: **Qwen3.8-Flash-Next**, **DeepSeek-V4.1-Flash**, **Qwen3.8-27B**, **Qwen4-35B-A3B**, **Qwen3.6-35B-A3B** (opt-in), **Hy4.1-flash**, **Hy4-flash**, **Inkling 2 Mini**, **ERNIE-5.5-Flash**, **Gemma 4**, **GLM-5.3-Flash**, **Mistral 5 Nano** and **Muse Glimmer 1.5**. It runs
-on an NVIDIA Blackwell GPU (sm_120) on Linux and Windows x64, and on the integrated Blackwell of the DGX Spark and the RTX Spark
-(Arm64, sm_121), with what does not fit in VRAM
-(the experts of a mixture-of-experts model) in system RAM, and optionally on more GPUs. The server speaks the OpenAI and Anthropic APIs. Website: [basaltllm.com](https://basaltllm.com).
+**[Nano 0.12.0.3](https://github.com/slow4cyl/basalt-zen5-5090-nano/releases/tag/v0.12.0-zen5-5090-nano.3)** is a Linux prerelease of [Basalt v0.12.0](https://github.com/jesdga95/basalt/commit/09a63c28966a905ba28752d74fd99a7ce970c961) for Zen 5 and one RTX 5090. The standard preset supports images and 1,048,576 positions with INT8 KV. Engram is off by default.
 
-<p align="center"><img src="docs/img/frontend.webp" alt="The Basalt web UI while a reply streams" width="720"></p>
+[Get started](docs/mistral5-nano-5090/setup.md) · [Weights](docs/mistral5-nano-5090/weights.md) · [Changes and test results](docs/mistral5-nano-5090/0.12.0.3.md) · [Upgrade from 0.12.0.2](docs/mistral5-nano-5090/0.12.0.3.md#upgrade-from-01202) · [Credits](docs/mistral5-nano-5090/credits.md)
 
-**Help wanted:** spare Blackwell compute for testing? See [Contributing](CONTRIBUTING.md#other-ways-to-help).
+## What changed in 0.12.0.3
 
-Questions, help or just hanging out: join the [Discord](https://discord.gg/HMakYWw9G6).
+- **Long reads.** Nano groups prompt chunks when free GPU memory permits. It shares attention work across rows and reuses temporary storage for the next block.
+- **Document edits.** For large text requests, the server can save intermediate checkpoints and resume before a change. It still checks the common prefix and available memory. Changing an early instruction can force a fresh read.
+- **Generation.** Updated CUDA kernels handle expert selection, attention and vocabulary scoring. CPU workers prefetch expert data. The model pack, tokenizer vocabulary and three presets are unchanged.
 
-<p align="center">
-  <a href="https://github.com/sponsors/jesdga95"><img src="assets/donate/github.svg" height="44" alt="Sponsor on GitHub"></a>
-  <a href="https://ko-fi.com/jesdga"><img src="assets/donate/kofi.svg" height="44" alt="Support on Ko-fi"></a>
-  <a href="https://paypal.me/jesdga"><img src="assets/donate/paypal.svg" height="44" alt="Donate on PayPal"></a>
-</p>
+On our 600 W RTX 5090, conversation and prose throughput went from **487.1 to 535.3 tokens/s** (+9.90%). Eight growing requests ending near one million tokens took **59.8 s**, down from 140.7 s with 0.12.0.2. That sequence benefits from prefix reuse. Both pooled quality checks passed. Answers can still change. [Test details](https://github.com/slow4cyl/basalt-zen5-5090-nano/blob/v0.12.0-zen5-5090-nano.3/docs/mistral5-nano-5090/0.12.0.3.md#what-to-expect)
 
-Installing a release for the first time? Follow the [step-by-step installation guide](docs/install.md).
+[0.12.0.2 Harvey LAB results on five public tasks](docs/mistral5-nano-5090/harvey-lab.md) · [Check which engine is running](docs/mistral5-nano-5090/0.12.0.3.md#check-your-engine-version) · [Build options](docs/mistral5-nano-5090/build.md) · [Release history](docs/mistral5-nano-5090/history.md)
 
-## Requirements
+## Working with Nano
 
-- Linux x86-64 with AVX2, or Windows 10 1903+ x64, with an NVIDIA Blackwell GPU (compute capability 12.0) ([platforms](docs/platforms.md)).
-- Or a DGX Spark or another GB10 machine: Linux Arm64 with its integrated Blackwell GPU (12.1) ([Arm64](docs/arm64.md)).
-- Or an RTX Spark laptop: Windows on Arm with the N1X's integrated Blackwell GPU (12.1) and CUDA 13.4+ ([Arm64](docs/arm64.md#windows-on-arm)).
-- Use an R580 or newer NVIDIA driver on x64 and Linux Arm64. Windows Arm64 needs R616 or newer. See [driver and library requirements](docs/platforms.md#release-archives).
-- Native installs need CUDA 13 cuBLAS at runtime. Source builds need the CUDA 13 toolkit, CMake 3.30+ for presets or 3.24+ for [manual configuration](docs/building.md), and GCC 13+ on Linux or MSVC 19.44+ on Windows. The presets use Ninja on Linux and Visual Studio 2022+ with the C++ workload on Windows.
-- Check [memory sizing](docs/metrics.md) and [GPU placement](docs/configuration/gpus.md) before downloading a pack. With `-DPEER_ADA=ON` or `-DPEER_AMPERE=ON`, [supported older cards](docs/configuration/gpus.md#an-older-peer-card) can handle experts for selected models. The main GPU must be Blackwell.
-- The prebuilt Linux archives need glibc 2.38 and a libstdc++ with `GLIBCXX_3.4.32` (GCC 13's), so they do not run on Ubuntu 22.04 (glibc 2.35). Build from source or use the container image there ([platforms](docs/platforms.md#release-archives)).
-- For the v0.9.0 Windows archives, install the
-  [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
-  matching the archive (x64 or Arm64). Without it, even `basalt.exe doctor` can exit silently with `0xC0000135`.
-  Current source builds link the MSVC runtime statically by default.
+- The 1M vision profile reads encoder weights in layers and can share an upload across images. You can reuse a retained image or select a crop using [`uuid_crop`](https://github.com/jesdga95/basalt/pull/4695).
+- Long documents can reuse earlier text checkpoints. Unchanged cache segments can share RAM across checkpoints.
+- Nano can keep expert weights between prompt chunks. The [router preparation work](https://github.com/jesdga95/basalt/pull/3678) runs alongside the 0.12 machinery for sharing GPU memory between prompts and generation.
+- Streamed Chat Completions can report [per-token timings](https://github.com/jesdga95/basalt/pull/4693). [Responses](https://github.com/jesdga95/basalt/pull/4820) reports timings at completion.
+
+## Why Nano?
+
+I think Nano is the best model to run on an RTX 5090 right now. That’s why I built this fork around it.
+
+Nano has 95 billion parameters and activates about 7 billion per token. It combines a million-token window, a vision encoder and a built-in three-token drafter. The 55.15 GiB pack spans the card and system RAM. Keeping frequently used experts on the GPU lets us run the whole model on one 32 GiB card with help from the CPU.
+
+### Which weights should I use?
+
+- **[Original Mistral 5 Nano Preview](docs/models/mistral5.md#pack)** keeps Mistral’s original response behavior. [jesdga’s Basalt pack](https://huggingface.co/jesdga/Mistral-5-Nano-Basalt) is a ready-made option.
+- **[synthetic0x’s Heretic](docs/mistral5-nano-5090/weights.md#why-we-use-heretic)** is the checkpoint we chose for fewer refusals while retaining the experts, vision encoder and drafter. The single-card release tests used our [local conversion](docs/mistral5-nano-5090/weights.md#download-and-convert). It keeps the MXFP4 expert codes and rounds selected projections to MXFP8.
+
+| Publisher’s comparison | Original | Heretic |
+| --- | ---: | ---: |
+| MMLU-Pro correct, low effort | 129/168 | 131/168 |
+| MMLU-Pro correct, high effort | 135/168 | 134/168 |
+| Refusals, low effort | 18/24 | 0/24 |
+| Refusals, high effort | 19/24 | 0/24 |
+
+The publisher ran these checks in vLLM. Answering more often says little about accuracy. Heretic got two more questions right at low effort and one fewer at high effort. [Paired results, precision checks and limitations](docs/mistral5-nano-5090/weights.md#why-we-use-heretic).
+
+### Nano Variants With and Without Engram V3
+
+On the same 96 questions, **Stock Nano went from 94 to 95 correct** with Engram V3. Heretic went from 92 to **96**, and BreadChonk v4 from 93 to **95**. All three generated **13–14% fewer tokens per second** on longer answers with Engram. Each version had one run at maximum reasoning effort. These were R10 tests. [Set up the optional 0.12.0.3 kit](docs/mistral5-nano-5090/0.12.0.3.md#optional-engram-v3). [Archived R12 Engram guide](docs/mistral5-nano-5090/engram-v3.md).
+
+[**See the scores and trade-offs**](docs/mistral5-nano-5090/nano-quality.md) · [All 144 questions side by side](docs/mistral5-nano-5090/nano-quality/questions.md) · [How we scored them](docs/mistral5-nano-5090/nano-quality/method.md)
 
 ## Quick start
 
-Choose a [release](#prebuilt-release), [Docker](#docker) or a [source build](#build-from-source), then [load Qwen4](#load-qwen4).
-This README follows `main`. For example, Hy4.1-flash support arrived after [v0.11.0](https://github.com/jesdga95/basalt/releases/tag/v0.11.0).
-Check the README at your release tag for the features in that archive.
+This fork runs the [Basalt](https://github.com/jesdga95/basalt) web UI and OpenAI-compatible server on Linux x86-64. The test machine has 32 GiB of VRAM and 48 GiB of RAM. Check the [compiler and CUDA requirements](docs/mistral5-nano-5090/build.md#dependencies) before building. You need a separate Nano weight pack. Start in the [verified source directory](docs/mistral5-nano-5090/setup.md#1-get-the-source).
 
-### Prebuilt release
+~~~bash
+./build-nano
+uv sync --locked
+~~~
 
-Download the [latest archive](https://github.com/jesdga95/basalt/releases/latest) for your OS and CPU (Linux or Windows, x64 or Arm64).
-Extract it and install [uv](https://docs.astral.sh/uv/getting-started/installation/). Substitute your extracted folder name below.
-Run `uv sync` in the folder containing `pyproject.toml`, `uv.lock` and `serve/`.
+On another supported x86-64 CPU, use `./build-nano --portable` in a fresh checkout. [Set an absolute model path and start the server](docs/mistral5-nano-5090/setup.md#4-start-a-local-server). Open the web UI at [127.0.0.1:18187](http://127.0.0.1:18187). Use `mistral-5-nano` at the `/v1` API base.
 
-```sh
-cd basalt-vX.Y.Z-linux-x64
-uv sync                                 # .venv with the packages uv.lock pins, and a Python 3.12-3.14 if the machine has none
-```
+| Choose a profile | When to use it |
+| --- | --- |
+| [64K](docs/mistral5-nano-5090/nano-64k.json) | Short conversations and day-to-day coding. A smaller KV cache leaves room for more experts on the card. |
+| [1M](docs/mistral5-nano-5090/nano-1m.json) | Long documents, tools and repeated questions. The larger checkpoint budget can save a second read of an unchanged prefix. |
+| [1M vision](docs/mistral5-nano-5090/nano-1m-vision.json) | Dynamic vision and streamed encoder weights are enabled. |
 
-Continue with [the native installation check](#check-a-native-installation).
+The 1M vision preset uses INT8 KV. The two text presets retain FP8 KV and were outside this full release comparison. All three use automatic expert placement, 15 workers and speculation level 4. **`"fit-max-tokens": true`** caps requested output at the remaining space. The prompt itself still has to fit. The two text profiles leave vision off. [Configure memory and worker counts](docs/mistral5-nano-5090/setup.md#3-choose-a-profile).
 
-### Docker
+## Try the image session
 
-Install Docker and the NVIDIA container runtime on the host. From a clean checkout, build the image before adding local
-configuration or secrets. It includes the Python environment, cuBLAS and FFmpeg runtime libraries.
+Start the [1M vision profile](docs/mistral5-nano-5090/nano-1m-vision.json) or use `"kv": "int8"`, `"vision": "dynamic"` and `"vision-stream": true` in your local configuration and restart. Send [the original example JPEG from R10](https://raw.githubusercontent.com/slow4cyl/basalt-zen5-5090-nano/8b124a52fcf27164672e660a8cce5ee9a37dfb4a/docs/mistral5-nano-5090/images/r9-observatory.jpg) once. Use the returned `X-Basalt-Image-Session` header and the same image UUID for both follow-ups.
 
-```sh
-git clone https://github.com/jesdga95/basalt
-cd basalt
-docker build -t basalt .
-mkdir -p appdata/basalt models
-```
+| View | `uuid_crop` in upright pixels |
+| --- | --- |
+| Observatory | `[60, 96, 508, 432]` |
+| Bridge | `[948, 234, 1748, 684]` |
 
-To build just the Qwen4 and Flash-Next adapter, add `--build-arg BASALT_MODELS=qwen4exp` before the final dot.
-See [architecture IDs](docs/building.md#building-only-some-models) for other choices. Skip ahead to [load Qwen4](#load-qwen4).
+The last two coordinates are the exclusive right and bottom edges. JPEG crops use the oriented picture. PNG crops use the stored pixel grid. The server retains the whole upload. Crop locally before sending if some pixels must remain private. [Run the Python example](docs/mistral5-nano-5090/r9.md#reuse-an-image) · [Show generation speed while streaming](docs/mistral5-nano-5090/r9.md#stream-chat-timings)
 
-### Build from source
+## Accuracy and limits
 
-The release preset creates `.venv` and fetches uv if needed.
+The earlier R12 tests used a single RTX 5090. Streamed vision uses scaled FP16 for grids of at least 1,088 fitted cells and BF16 below that size. In those tests, four images passed the average agreement and relative error checks against FP32. This small set cannot establish accuracy on every chart, scan or photo. Sampled replies can vary even when fixed text scores match.
 
-```sh
-git clone https://github.com/jesdga95/basalt
-cd basalt
-cmake --workflow --preset release       # default models: bin/basalt, bin/basalt-bench, bin/basalt-vision, and .venv
-```
+## Multi-GPU feedback
 
-See [building](docs/building.md#building-only-some-models) to select architectures or opt into the deprecated Qwen3.6-35B-A3B with `-DBASALT_MODELS=qwen35moe`.
+The target is **one RTX 5090**. Multiple GPUs remain unverified. If you try it, [let me know how it goes](https://github.com/slow4cyl/basalt-zen5-5090-nano/issues/new?template=multi-gpu.md). Successes and failures are both welcome. Include your GPU models, VRAM per card, CPU, RAM, context length and split settings. Please remove private prompts and local paths from logs.
 
-### Check a native installation
+<details>
+<summary>Model guides and packs from upstream Basalt</summary>
 
-Run `bin/basalt doctor` (PowerShell `.\bin\basalt.exe doctor`) after installing a release or building from source.
-It checks the driver, GPU, cuBLAS and Python packages and warns if FFmpeg is missing. See the
-[installation guide](docs/install.md) and [cuBLAS setup](docs/platforms.md#release-archives) for missing libraries.
-
-### Load Qwen4
-
-This example uses one Blackwell card. From the Basalt folder on the host, use [uv](https://docs.astral.sh/uv/getting-started/installation/) to download the [Qwen4 NVFP4 pack](docs/models/qwen4-35b-a3b.md):
-
-```sh
-uv tool run --from huggingface-hub hf download jesdga/Qwen4-35B-A3B-Basalt Qwen4-35B-A3B-NVFP4.basalt --local-dir models
-```
-
-`uv tool run` runs the Hugging Face CLI in a separate Python environment. If CMake fetched `uv` during a source build,
-replace `uv` in the command with the executable path printed after `made by` in the configure output. Quote the path if it
-contains spaces. In PowerShell, use `& "<path-to-uv.exe>" tool run ...`.
-
-For a native install, save this as `basalt_config.json` in the Basalt folder. Relative paths start at the config file's directory.
-For Docker, save it as `appdata/basalt/basalt_config.json` and change `model` to `/models/Qwen4-35B-A3B-NVFP4.basalt`.
-
-```json
-{
-  "version": 2,
-  "models": [{ "model": "models/Qwen4-35B-A3B-NVFP4.basalt", "alias": "qwen4", "gpu": 0, "kv": "int8", "max-context": 8192 }],
-  "server": { "port": 8080 }
-}
-```
-
-### Start the server
-
-For **native installs**, [check the configuration](docs/configuration/config-check.md) before starting. In PowerShell use `.\bin\basalt.exe` in both commands.
-
-```sh
-bin/basalt config check basalt_config.json
-bin/basalt serve --config basalt_config.json
-```
-
-For **Docker**, make sure UID 1000 can write to `appdata/basalt` (mounted at `/data`) and read the pack under `models/`.
-Run these commands from the checkout. See [container permissions](docs/platforms.md#container-image) and [hardened deployment](docs/platforms.md#hardened-deployment).
-
-```sh
-docker run --rm -v "$PWD/appdata/basalt:/data" -v "$PWD/models:/models:ro" \
-  --entrypoint basalt basalt config check /data/basalt_config.json
-
-docker run --rm --runtime=nvidia \
-  -e NVIDIA_VISIBLE_DEVICES=all \
-  -v "$PWD/appdata/basalt:/data" \
-  -v "$PWD/models:/models:ro" \
-  -p 127.0.0.1:8080:8080 \
-  basalt
-```
-
-### Try a chat
-
-The server can answer requests at <http://127.0.0.1:8080/health> while weights are loading. Wait for `"loaded": true`,
-then open the [web console](docs/console.md) at <http://127.0.0.1:8080> or use a second terminal.
-
-Send the first message with the OpenAI-compatible API:
-
-```sh
-curl -sS http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model":"qwen4","messages":[{"role":"user","content":"Reply with the word ready."}],"max_tokens":32,"reasoning_effort":"none"}'
-```
-
-In PowerShell:
-
-```powershell
-$body = '{"model":"qwen4","messages":[{"role":"user","content":"Reply with the word ready."}],"max_tokens":32,"reasoning_effort":"none"}'
-(Invoke-RestMethod -Uri 'http://127.0.0.1:8080/v1/chat/completions' -Method Post -ContentType 'application/json' -Body $body).choices[0].message.content
-```
-
-See [configuration](docs/configuration/index.md) and [example configurations](docs/configuration/examples.md) for other context sizes and multi-GPU setups.
-The server's own API reference is at `/openapi.json`, rendered as Swagger UI at `/docs` and ReDoc at `/redoc` ([api](docs/api.md)).
-
-## Models
+The Nano helper builds Mistral 5 only. This [upstream model table](https://github.com/jesdga95/basalt/blob/09a63c28966a905ba28752d74fd99a7ce970c961/README.md#models) describes the wider source tree. See [the complete model index](docs/models/index.md) for details.
 
 | Model | Context | Drafter | Images | Pack | Precision |
 |---|---|---|---|---|---|
@@ -172,49 +106,14 @@ The server's own API reference is at `/openapi.json`, rendered as Swagger UI at 
 | [Muse Glimmer 1.5](docs/models/museglimmer.md) | 1M | DFlash 2 | yes | [Hugging Face](https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt) ([STQ](docs/models/museglimmer.md#stq-packs)) | [precision](docs/precision/museglimmer.md) |
 | [GLM-5.3-Flash](docs/models/glm-5-3-flash.md) | the pack's own | next-n, off by default | no | [convert from Unsloth's GGUFs](docs/models/glm-5-3-flash.md#pack) | [precision](docs/models/glm-5-3-flash.md#against-the-bf16-reference) |
 
-Every model reads documents (PDF, text), and its drafter is on by default unless the table says otherwise.
-
-STQ-Trellis packs reduce memory use by storing weights at lower bit rates. Compare [pack sizes and quality against BF16](docs/precision/index.md),
-including [DeepSeek 1214 and 1017](docs/precision/deepseek41.md#1214-stq-packs) and [ERNIE 5.5](docs/precision/ernie55.md).
-Check the [model guide](docs/models/index.md) for supported GPU layouts and context limits.
-
-## Video
-
-Qwen4-35B-A3B, Qwen3.8-Flash-Next, Qwen3.8-27B, Muse Glimmer 1.5 and the opt-in Qwen3.6-35B-A3B support video.
-Enable `--vision` (`--vision dynamic` for Muse Glimmer) and install the FFmpeg runtime libraries for native installs.
-See [video requests and limits](docs/running.md#video).
-
-## Documentation
-
-- **About:** [what Basalt is and who makes it](docs/about.md).
-- **Setup:** [web console](docs/console.md), [GPU configuration](docs/configuration/gpus.md), [configuration validation](docs/configuration/config-check.md).
-- **Run:** [running](docs/running.md), [metrics for sizing](docs/metrics.md), [configuration](docs/configuration/index.md), [models and the router](docs/configuration/models.md),
-  [sampling](docs/configuration/sampling.md), [image sources](docs/configuration/image-sources.md),
-  [documents](docs/configuration/documents.md),
-  [diagnostics](docs/configuration/diagnostics.md), [platforms](docs/platforms.md).
-- **Models:** [models](docs/models/index.md), [Flash-Next](docs/models/qwen38-flash-next.md), [DeepSeek](docs/models/deepseek41.md),
-  [Qwen3.8-27B](docs/models/qwen38-27b.md), [Qwen4-35B-A3B](docs/models/qwen4-35b-a3b.md), [Qwen3.6-35B-A3B](docs/models/qwen36-35b-a3b.md), [Hy4.1-flash](docs/models/hy41-flash.md), [Hy4-flash](docs/models/hy4-flash.md), [Inkling 2 Mini](docs/models/inkling2.md),
-  [ERNIE-5.5-Flash](docs/models/ernie55.md), [Gemma 4](docs/models/gemma4.md), [Mistral 5 Nano](docs/models/mistral5.md), [Muse Glimmer 1.5](docs/models/museglimmer.md),
-  [GLM-5.3-Flash](docs/models/glm-5-3-flash.md), [the `.basalt` file](docs/model-file.md), [file format changes](docs/basalt-file-changelog.md).
-- **Quality:** [precision](docs/precision/index.md), [method](docs/precision/quality-suite.md).
-- **Build and develop:** [building](docs/building.md), [adding a model](docs/architecture/adding-a-model.md), [community runs](docs/community.md),
-  [changelog](docs/changelog/index.md), [contributing](CONTRIBUTING.md).
-- **Coding agents:** In a Basalt checkout, ask your agent to read [AGENTS.md](AGENTS.md) and follow [CONTRIBUTING.md](CONTRIBUTING.md) before changing or benchmarking Basalt.
+</details>
 
 ## Credits
 
-- **Code:** [Strata](https://github.com/Niko1221/Strata) (MIT), where Basalt started; [Infernix](https://github.com/Wallawalla47/Infernix)
-  (Ian Ranson and contributors, Apache-2.0), whose kernels are adapted; [ggml and llama.cpp](https://github.com/ggml-org/llama.cpp)
-  (MIT); and [NInfer](https://github.com/Neroued/ninfer) (Neroued and contributors, Apache-2.0), whose FP8, int8 and expert
-  kernels are adapted. Licences: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
-- **Models:** [Qwen](https://huggingface.co/Qwen), [DeepSeek](https://huggingface.co/deepseek-ai), [Tencent](https://huggingface.co/tencent) (Hy4.1-flash and Hy4-flash), Thinking Machines Lab (Inkling 2 Mini), [Baidu](https://huggingface.co/baidu) (ERNIE-5.5-Flash), [Google](https://huggingface.co/google) (Gemma 4), [Mistral AI](https://huggingface.co/mistralai) (Mistral 5 Nano) and [Meta](https://huggingface.co/meta-models) (Muse Glimmer 1.5), under the licences on their cards;
-  [Unsloth](https://huggingface.co/unsloth)'s GGUFs; [NVIDIA](https://huggingface.co/nvidia)'s NVFP4 checkpoints;
-  [QUASAR-QAT](https://huggingface.co/QUASAR-QAT/Qwen3.8-27B-QUASAR-NVFP4)'s NVFP4 27B (Apache-2.0); [z-lab](https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2)'s DFlash 2 drafter.
-- **Salty:** the animated Salty in the chat is [Cobble](https://github.com/DumiFlex/pixel-mascots), drawn by [DumiFlex](https://github.com/DumiFlex) (MIT).
+[Jesús Gulfo and the Basalt contributors](https://github.com/jesdga95/basalt/graphs/contributors) built the engine and server. [Mistral AI](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) released Nano. We used [synthetic0x’s Heretic checkpoint](https://huggingface.co/synthetic0x/NemoChonk-Nano-95B-A7B-Heretic).
 
-Thank you to everyone who has [contributed](https://github.com/jesdga95/basalt/graphs/contributors) or
-left a [tip](https://github.com/sponsors/jesdga95).
+[slow4cyl](https://github.com/slow4cyl/basalt-zen5-5090-nano) maintains this fork. See [contributors and original pull requests](docs/mistral5-nano-5090/credits.md), [R12 attributions for the source and assets](docs/mistral5-nano-5090/r12-attributions.json), the [original Basalt README](https://github.com/slow4cyl/basalt-zen5-5090-nano/blob/104b9ae2584fc3d3db9509ff756c1358cc4d2b1c/README.md), [third-party notices](THIRD_PARTY_LICENSES) and [upstream sponsors](https://github.com/sponsors/jesdga95).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+The code is [MIT licensed](LICENSE). The [model weights have separate terms](docs/mistral5-nano-5090/weights.md#licenses).

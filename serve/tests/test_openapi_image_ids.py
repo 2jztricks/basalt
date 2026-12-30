@@ -56,6 +56,16 @@ class ImageContract(unittest.TestCase):
     def setUp(self):
         self.spec = openapi.spec()
 
+    def test_minimum_area_is_optional_on_all_four_image_requests(self):
+        for name in (*ROUTES.values(), "ResponsesRequest", "CountTokensRequest"):
+            schema = self.spec["components"]["schemas"][name]
+            self.assertNotIn("min_image_area_percent", schema.get("required", []))
+            field = Draft202012Validator(schema["properties"]["min_image_area_percent"])
+            for value in (1, 100):
+                field.validate(value)
+            for value in (0, 101, -1, "80", True, None, 50.1):
+                self.assertFalse(field.is_valid(value))
+
     def test_explicit_upload_and_reference_schemas(self):
         validator(self.spec, "ImageUploadPart").validate(UPLOAD)
         validator(self.spec, "ImageReferencePart").validate(REFERENCE)
@@ -215,11 +225,14 @@ class ImageContractOverHttp(unittest.TestCase):
         self.assertEqual(echoed, session)
         self.assertIn(b"response.completed", data)
         self.assertEqual(self.seen[-1][-1]["content"], first)
-        for kind in ("function_call", "custom_tool_call"):
+        with urllib.request.urlopen(self.base + "/openapi.json", timeout=10) as response:
+            check = validator(json.load(response), "ResponsesRequest")
+        for kind, args in (("function_call", {"arguments": "{}"}), ("custom_tool_call", {"input": "read"})):
             for output in (ref, [ref]):
                 body["input"] = [{"role": "user", "content": "read"},
-                                 {"type": kind, "name": "screen", "call_id": "c", "arguments": "{}", "input": ""},
+                                 {"type": kind, "name": "screen", "call_id": "c", **args},
                                  {"type": kind + "_output", "call_id": "c", "output": output}]
+                check.validate(body)
                 self._post("/v1/responses", body, session)
                 self.assertEqual(self.seen[-1][-1]["content"], first)
         counted = []
@@ -239,3 +252,31 @@ class ImageContractOverHttp(unittest.TestCase):
         session, _ = self._post("/v1/responses", body)
         self.assertIsNone(session)
         self.assertEqual(self.service.vision.calls, [])
+
+    def test_minimum_area_is_request_local_and_validated_before_prepare(self):
+        levels = []
+        prepare = self.service.prepare
+
+        def observe(*args, **kwargs):
+            levels.append(self.service.request_ctx.min_image_area)
+            return prepare(*args, **kwargs)
+
+        self.service.prepare = observe
+        for path in ROUTES:
+            for options in ({"min_image_area_percent": 80}, {}):
+                payload = dict(request(copy.deepcopy(UPLOAD)), **options)
+                call = urllib.request.Request(self.base + path, json.dumps(payload).encode(),
+                                              {"Content-Type": "application/json"})
+                with urllib.request.urlopen(call, timeout=10) as response:
+                    self.assertEqual(response.status, 200)
+        for path in (*ROUTES, "/v1/messages/count_tokens", "/v1/responses"):
+            for value in (0, 101, -1, "40", True, None, 50.1):
+                payload = dict(request(copy.deepcopy(UPLOAD)), min_image_area_percent=value)
+                call = urllib.request.Request(self.base + path, json.dumps(payload).encode(),
+                                              {"Content-Type": "application/json"})
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(call, timeout=10)
+                with ctx.exception as error:
+                    self.assertEqual(error.code, 400)
+                    self.assertIn(b"min_image_area_percent", error.read())
+        self.assertEqual(levels, [80, 0, 80, 0])

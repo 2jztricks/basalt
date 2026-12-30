@@ -37,7 +37,7 @@ bool clear_extent(void* data, uint64_t bytes, bool& idle, cudaStream_t stream = 
     return clear == cudaSuccess && idle;
 }
 
-bool check_keep_free(uint64_t fresh_bytes, uint64_t keep_free, std::string& err) {
+bool check_keep_free(uint64_t fresh_bytes, uint64_t keep_free, std::string& err, bool* reserve_blocked = nullptr) {
     if (keep_free == 0 || fresh_bytes == 0) return true;
     uint64_t free_b = 0, total_b = 0;
     std::string why;
@@ -46,6 +46,7 @@ bool check_keep_free(uint64_t fresh_bytes, uint64_t keep_free, std::string& err)
         return false;
     }
     if (keep_free > free_b || fresh_bytes > free_b - keep_free) {
+        if (reserve_blocked) *reserve_blocked = true;
         err = "the VRAM reserve of " + std::to_string(keep_free >> 20) + " MiB stays free";
         return false;
     }
@@ -169,6 +170,13 @@ uint64_t ElasticArray::growth(uint64_t bytes) const {
 }
 
 bool ElasticArray::ensure(uint64_t bytes, uint64_t keep_free, std::string& err, void* stream, KvReservoir* reservoir) {
+    bool ignored = false;
+    return ensure_classified(bytes, keep_free, err, stream, reservoir, ignored);
+}
+
+bool ElasticArray::ensure_classified(uint64_t bytes, uint64_t keep_free, std::string& err, void* stream,
+                                     KvReservoir* reservoir, bool& reserve_blocked) {
+    reserve_blocked = false;
     out_of_memory_ = false;
     if (unusable_) {
         err = "the array's backing is uncertain";
@@ -185,10 +193,11 @@ bool ElasticArray::ensure(uint64_t bytes, uint64_t keep_free, std::string& err, 
     // the first extent decides where the array's pages come from until it holds none again: its extents are all the
     // reservoir's one-granule pages or all its own mappings
     if (extents_.empty()) reservoir_ = !host_vmm_ && reservoir != nullptr && reservoir->active() && reservoir->granule() == gran_ ? reservoir : nullptr;
-    return ensure_extents(n, keep_free, err, stream, reservoir_);
+    return ensure_extents(n, keep_free, err, stream, reservoir_, reserve_blocked);
 }
 
-bool ElasticArray::ensure_extents(uint64_t n, uint64_t keep_free, std::string& err, void* stream, KvReservoir* res) {
+bool ElasticArray::ensure_extents(uint64_t n, uint64_t keep_free, std::string& err, void* stream, KvReservoir* res,
+                                  bool& reserve_blocked) {
     // Cap each non-shareable VMM extent so trim() can always reclaim unused tail VRAM even after a large single-shot grow.
     constexpr uint64_t kMaxExtentBytes = 8ull << 20;
     const uint64_t max_chunk = step_ >= kMaxExtentBytes ? step_ : ((kMaxExtentBytes + step_ - 1) / step_) * step_;
@@ -196,7 +205,7 @@ bool ElasticArray::ensure_extents(uint64_t n, uint64_t keep_free, std::string& e
     const uint64_t pages = (n + chunk_cap - 1) / chunk_cap;
     const uint64_t free_pages = res ? res->free_pages() : 0;
     const uint64_t fresh = host_vmm_ ? 0 : (res ? (pages > free_pages ? (pages - free_pages) * gran_ : 0) : n);
-    if (!check_keep_free(fresh, keep_free, err)) return false;
+    if (!check_keep_free(fresh, keep_free, err, &reserve_blocked)) return false;
 
     const uint64_t start = backed_;
     const size_t first = extents_.size();

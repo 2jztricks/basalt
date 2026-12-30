@@ -621,11 +621,10 @@ class EngineBatch:
                         clock.window(len(tokens))           # a window with tokens: genuine progress
                         self._count_window(len(tokens))
                         lps, slot_lp[:] = list(slot_lp), []
-                        tok_ids = [int(x) for x in tokens]
-                        burst_state = self._burst_state()
-                        n_tok = len(tok_ids)
+                        burst_state = self._tl
+                        n_tok = len(tokens)
                         try:
-                            for k, t in enumerate(tok_ids):   # a window's tokens for this slot, in order
+                            for k, t in enumerate(map(int, tokens)):   # a window's tokens for this slot, in order
                                 t = logprob_token(t, lps[k] if k < len(lps) else None)
                                 out.append(t)
                                 if cancel.is_set():

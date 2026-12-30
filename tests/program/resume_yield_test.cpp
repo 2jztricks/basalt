@@ -7,11 +7,17 @@
 // pool_yield_read, release after the copy completes, and cold-token counting against held prefixes.
 #include "session_runtime.hpp"
 
+#include "basalt/core/progress.hpp"
 #include "basalt/platform/clock.hpp"
+#include "basalt/platform/file.hpp"
+#include "basalt/platform/system.hpp"
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -30,8 +36,10 @@ struct Shared {
     int kv_back_calls = 0;
     int room_take_calls = 0;
     int parks_needed = 0;
+    int prompt_rows = 0;
     int small_limit = 0;   // >0: kv_back fits only up to this many positions
     std::vector<int> restore_calls;
+    int watched_ceilings = 0, watched_encodes = 0, video_groups = 0;
     int chunk = 0;         // prefill_window_rows
     int room_parks = 0;    // prompt_preempt_wanted / kv_room_wanted wants room until this many conversations left VRAM
     int read_parks = 0;    // prompt_room_wanted wants room until this many did
@@ -46,6 +54,82 @@ struct FakeSession final : basalt::model::ModelSession {
     int slot = 0;
 
     FakeSession(Shared* s, int b) : sh(s), slot(b) {}
+    int64_t kv_ceiling() override {
+        const auto& p = basalt::core::progress();
+        if (p.busy.load() && std::strcmp(p.where.load(), "idle KV ceiling") == 0) ++sh->watched_ceilings;
+        return -1;
+    }
+    std::vector<ImageKvHold> image_holds;
+    int image_finishes = 0;
+    std::string image_calls;
+    bool reverse_first = false;
+    void images_begin(const std::vector<ImageKvHold>& holds) override {
+        CHECK(image_holds.empty());
+        image_holds = holds;
+        const auto& p = basalt::core::progress();
+        if (p.busy.load() && std::strcmp(p.where.load(), "encode") == 0) ++sh->watched_encodes;
+    }
+    void images_done() override {
+        image_holds.clear();
+        ++image_finishes;
+    }
+    bool batches_images() const override { return true; }
+    bool wrong_group = false;
+    basalt::model::Result encode_images(const std::vector<std::vector<uint8_t>>& files,
+                                        const std::function<bool(size_t, basalt::model::ImageEncoding&&)>& done) override {
+        CHECK(image_holds.size() == 1 && image_holds[0].active && image_holds[0].positions == 7);
+        for (size_t i = 0; i < files.size(); i += 2) {
+            const size_t group = files.size() - i < 2 ? 1 : 2;
+            for (size_t j = 0; j < group; ++j) {
+                image_calls += 'R';
+                if (files[i + j].size() != 1) return {basalt::model::Status::Error, "expected one byte"};
+            }
+            for (size_t j = 0; j < group; ++j) {
+                image_calls += 'W';
+                const float v = files[i + j][0];
+                const auto index = reverse_first ? i + group - 1 - j : i + j;
+                basalt::model::ImageEncoding image;
+                image.rows = {v, -v};
+                image.n_rows = 1;
+                image.grid = {1, 1};
+                image.group_size = wrong_group && j ? 1 : group;
+                if (!done(index, std::move(image))) return {basalt::model::Status::Error, "write failed"};
+            }
+        }
+        return {};
+    }
+    // A later input can be the previous output. Its first float must already be on disk.
+    basalt::model::Result encode_image(const uint8_t* data, size_t bytes, std::vector<float>& rows, int& n,
+                                      basalt::model::ImageGrid& grid) override {
+        image_calls += 'S';
+        float v = 0;
+        if (bytes == 1) v = data[0];
+        else if (bytes == 5 * sizeof(int32_t) + 2 * sizeof(float)) std::memcpy(&v, data + 5 * sizeof(int32_t), sizeof v);
+        else return {basalt::model::Status::Error, "unexpected input"};
+        rows = {v, -v};
+        n = 1;
+        grid = {1, 1};
+        return {};
+    }
+    bool reads_video() const override { return true; }
+    basalt::model::Result encode_video(const std::string&, double, int,
+                                      const std::function<bool(const std::vector<float>&, int)>& put, int& groups,
+                                      basalt::model::ImageGrid& grid, std::vector<double>& times) override {
+        grid = {1, 1};
+        for (int i = 0; i < 3; ++i) {
+            const auto& p = basalt::core::progress();
+            CHECK(p.busy.load());
+            const auto before = p.beats.load();
+            CHECK(put({1.0f}, 1));
+            CHECK(p.beats.load() > before);
+            times.push_back(i);
+            ++sh->video_groups;
+        }
+        groups = sh->video_groups;
+        return {};
+    }
+    int max_window() const override { return sh->prompt_rows ? 4 : 1; }
+    int prompt_fold_rows() const override { return sh->prompt_rows; }
     basalt::model::Result decode_window(const basalt::model::DecodeRequest&) override { return {}; }
     basalt::model::Result prefill_chunk(const basalt::model::PrefillRequest&) override { return {}; }
     basalt::model::Result kv_back(int64_t positions) override {
@@ -158,6 +242,105 @@ struct Harness {
     }
 };
 
+// The idle ceiling query and encode commands run outside a generation request.
+void test_idle_watchdog() {
+    Harness h(1);
+    const auto dispatch = [&](const std::string& cmd) {
+        h.rt->in_lines.push_back(cmd);
+        CHECK(h.rt->dispatch() == Flow::next);
+        const auto& p = basalt::core::progress();
+        CHECK(!p.busy.load() && std::strcmp(p.where.load(), "idle") == 0);
+    };
+    const std::string out = basalt::platform::temp_dir() + "/basalt-watchdog-" +
+                            std::to_string(basalt::platform::process_id()) + ".part";
+    std::ostringstream cmd;
+    cmd << "ENCV input.vid " << std::quoted(out);
+    dispatch(cmd.str());
+    CHECK(h.sh->video_groups == 3);
+    CHECK(basalt::platform::remove_file(out));
+    dispatch("ENC incomplete");   // failed commands disarm the watchdog too
+    dispatch("ENCM incomplete");
+    CHECK(h.sh->watched_encodes == 3);
+    CHECK(h.sh->watched_ceilings == 3);
+    h.rt->asleep = true;
+    dispatch("BYIELD 0");
+    CHECK(h.sh->watched_ceilings == 3);
+}
+
+void test_ordered_image_groups() {
+    Harness h(1);
+    auto& session = static_cast<FakeSession&>(h.rt->slot_session(0));
+    auto& slot = h.rt->bs[0];
+    slot.active = true;
+    slot.p = 7;
+    slot.ids = {1, 2};
+    const std::string prefix = basalt::platform::temp_dir() + "/basalt image group " +
+                               std::to_string(basalt::platform::process_id()) + "-" +
+                               std::to_string(Clock::now().time_since_epoch().count());
+    std::string in[3], out[3];
+    for (int i = 0; i < 3; ++i) {
+        in[i] = prefix + std::to_string(i);
+        out[i] = in[i] + ".sve";
+        auto* f = basalt::platform::open_file_utf8(in[i], "wb");
+        CHECK(f && std::fputc(i + 1, f) == i + 1);
+        if (f) CHECK(std::fclose(f) == 0);
+    }
+    const auto run = [&](const char* command, const char* calls, int first, int second, int third) {
+        const int expected[] = {first, second, third};   // zero means no output
+        std::ostringstream line;
+        line << command;
+        for (int i = 0; i < 3; ++i) line << ' ' << std::quoted(in[i]) << ' ' << std::quoted(out[i]);
+        const int before = session.image_finishes;
+        session.image_calls.clear();
+        h.rt->in_lines.push_back(line.str());
+        CHECK(h.rt->dispatch() == Flow::next);
+        CHECK(session.image_calls == calls);
+        CHECK(session.image_finishes == before + 1 && session.image_holds.empty());
+        CHECK(slot.active && slot.p == 7 && slot.ids.size() == 2);
+        for (int i = 0; i < 3; ++i) {
+            auto* f = basalt::platform::open_file_utf8(out[i], "rb");
+            CHECK((f != nullptr) == (expected[i] != 0));
+            if (!f) continue;
+            int32_t header[5]{};
+            const int32_t want[] = {kEmbeddingsMagic, 1, 1, 1, 2};
+            float rows[2]{};
+            CHECK(std::fread(header, sizeof header, 1, f) == 1 && std::memcmp(header, want, sizeof want) == 0);
+            const float v = (float) expected[i];
+            CHECK(std::fread(rows, sizeof rows, 1, f) == 1 && rows[0] == v && rows[1] == -v);
+            CHECK(std::fgetc(f) == EOF);
+            std::fclose(f);
+            CHECK(basalt::platform::remove_file(out[i]));
+        }
+    };
+    // A one-record cache exposes retention without depending on the random media handle or timing.
+    h.rt->media_cache = MediaCache<Block>(2 * sizeof(float));
+    Block seed;
+    seed.rows = std::make_shared<const std::vector<float>>(2, 0.f);
+    const auto key = h.rt->media_cache.put(seed);
+    run("ENC", "RRWWRW", 1, 2, 3);
+    CHECK(h.rt->media_cache.get(key, seed));
+    session.reverse_first = true;
+    run("ENCM", "RRW", 0, 0, 0);   // reject publishing image 1 before image 0
+    session.reverse_first = false;
+    session.wrong_group = true;
+    run("ENC", "RRWW", 1, 0, 0);   // a second member cannot start a new group
+    session.wrong_group = false;
+    const auto input = in[1], output = out[1];
+    in[1] = in[0] + "/missing";
+    run("ENC", "S", 1, 0, 0);   // a missing input must not prevent an earlier output
+    in[1] = input;
+    out[1] = in[0] + "/blocked";
+    run("ENC", "RRWW", 1, 0, 0);   // the first record survives, the third input is never encoded
+    out[1] = output;
+    CHECK(h.rt->media_cache.get(key, seed));
+    run("ENCM", "RRWWRW", 1, 2, 3);
+    CHECK(!h.rt->media_cache.get(key, seed));
+    in[1] = out[0];
+    run("ENC", "SSS", 1, 1, 3);
+    in[1] = input;
+    for (const auto& path : in) CHECK(basalt::platform::remove_file(path));
+}
+
 void test_force_yield_no_idle_when_the_back_already_fits() {
     Harness h(3);
     h.idle(1);
@@ -225,6 +408,20 @@ void test_younger_swapped_slot_is_offered_after_an_older_one_cannot_fit() {
     CHECK(h.rt->next_batch_window());
     CHECK(h.rt->bs[0].active && h.rt->bs[0].swapped);    // slot 0 keeps waiting
     CHECK(!h.rt->bs[1].active && !h.rt->bs[1].swapped);  // slot 1 could not restore: its request ended with `room`
+}
+
+void test_resume_backs_the_next_prompt_window() {
+    Harness h(2);
+    h.swapped(0, 100);
+    h.sh->small_limit = 104;   // enough for decode, short of a full prompt window
+    h.sh->prompt_rows = 16;
+    auto& sl = h.rt->bs[0];
+    sl.pend.assign(16, 1);
+    CHECK(h.rt->next_batch_window());
+    CHECK(h.sh->restore_calls.empty());
+    sl.pend_check = 104;   // this time the read stops exactly at the checkpoint
+    CHECK(h.rt->next_batch_window());
+    CHECK(h.sh->restore_calls == std::vector<int>{0});
 }
 
 void test_swapped_slot_that_cannot_resume_ends_instead_of_spinning() {
@@ -430,11 +627,14 @@ void test_request_counts_only_cold_tokens_for_preemption() {
 }  // namespace
 
 int main() {
+    test_idle_watchdog();
+    test_ordered_image_groups();
     test_force_yield_no_idle_when_the_back_already_fits();
     test_force_yield_parks_one_when_one_is_enough();
     test_force_yield_parks_two_when_two_are_needed();
     test_normal_back_does_not_force_idle_when_experts_want_no_room();
     test_younger_swapped_slot_is_offered_after_an_older_one_cannot_fit();
+    test_resume_backs_the_next_prompt_window();
     test_swapped_slot_that_cannot_resume_ends_instead_of_spinning();
     test_new_batch_gets_a_fresh_grace_after_the_previous_batch_drains();
     test_release_inside_the_grace_offers_the_swapped_slots_again();

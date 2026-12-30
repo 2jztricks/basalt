@@ -1,0 +1,295 @@
+// src/models/mistral5/prompt_pass.hpp - grouping adjacent pieces of a text read.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+
+namespace basalt::models::mistral5 {
+
+inline constexpr int kSelectiveRows = 10240;
+
+// An existing two-chunk pass can keep its second residual in the free
+// prefix of an extension loan. Always reserve both complete FP32 planes.
+inline constexpr uint64_t kJoinedPlane = 16384ull * 3072;
+constexpr bool joined_update_room(int width, int rows, int chunks, uint64_t left, uint64_t guard) {
+    return width == 16384 && rows > width + 4096 && rows <= 2 * width && chunks == 2 &&
+           guard && !(guard % 256) && !(left % 256) && guard <= left / 2 &&
+           left - 2 * guard >= 2 * kJoinedPlane * sizeof(float);
+}
+
+// A first kernel load can wait on the copy stream. When starting at the router,
+// queue only layer zero, then launch each layer before copying the next.
+// The physical bank count still determines the addresses and reuse events.
+struct PromptTransfers {
+    int ahead;
+    bool at_router;
+};
+
+constexpr PromptTransfers prompt_transfers(int banks, bool peer, int solo_ram_rows) {
+    if (peer || solo_ram_rows > kSelectiveRows) return {1, true};
+    return {banks, false};
+}
+
+// A single chunk can overlap the initial transfers with the dense blocks. Beyond 8192 rows
+// the dense work covers the opening two banks for most inputs, then a longer third prefix.
+// Larger chunks already hide nearly all transfers with the ordinary staging pipeline.
+constexpr int initial_prompt_layers(int rows) { return rows > 8192 ? 2 : 1; }
+
+constexpr int prompt_ahead(int layer, int rows) {
+    if (initial_prompt_layers(rows) == 2) {
+        if (layer < 2) return 512;
+        if (layer == 2) return std::min(232, 8 + rows * 20 / 1024);
+    }
+    if (layer == 0) return std::min(512, rows * 44 / 1024);
+    const int rate = layer % 4 == 3 ? 16 : 5;
+    return std::min(170, 8 + rows * rate / 1024);
+}
+
+// For a short selective read only the next layer's leading copies overlap
+// this layer's work. Keep two separate prefixes and one shared remainder.
+// Layer zero may use more than a prefix before any layer has started.
+struct ShortStaging {
+    static constexpr int limit = 1024;
+    static constexpr int prefix = prompt_ahead(3, limit);
+    static constexpr uint64_t pad = 4096;
+    static constexpr uint64_t offset(int bank, int k, uint64_t slot) {
+        const uint64_t span = prefix * slot + pad;
+        return k < prefix ? bank * span + k * slot : 2 * span + (k - prefix) * slot;
+    }
+    static constexpr uint64_t bytes(int n, uint64_t slot) { return offset(0, n, slot) + pad; }
+};
+
+static_assert(initial_prompt_layers(ShortStaging::limit) == 1);
+static_assert([] {
+    for (int l = 1; l < 28; ++l)
+        if (prompt_ahead(l, ShortStaging::limit) > ShortStaging::prefix) return false;
+    return true;
+}());
+
+// Reusing an already matched prefix only changes the offsets of the
+// attention reads. A single new piece can still use its own route counts.
+// Bound this to short late edits where a full staging sweep dominates.
+constexpr bool selective_suffix(int64_t pos, int rows, int remaining) {
+    return pos >= 1024 && rows > 320 && rows <= remaining && remaining <= 4096;
+}
+
+// A short standalone text read can keep the live expert tables and avoid staging every layer.
+// Limit this to the initial attention shape, with a replicated drafter on one slot.
+constexpr bool prompt_windows(int rows, int64_t pos, bool alone, bool replicated, bool priority) {
+    return alone && replicated && rows <= (priority ? 768 : 400) && pos + rows <= 1024;
+}
+
+// Repetition concentrates the routes of a fresh text read. Staging each active expert
+// once can beat moving the same weights or waiting for them in every 32-row window.
+// Count repeated groups exactly without changing allocation or retaining prompt text.
+inline bool stage_repeated(const int32_t* tokens, int rows, int total, bool more) {
+    constexpr int width = 4, max_rows = 768;
+    if (!tokens || rows <= 400 || rows > max_rows) return false;
+    // The server may also have a short question after the document checkpoint.
+    // Keep the question on its existing path and the checkpoint in the same place.
+    if (total < rows || total > rows + 64 || more != (total > rows)) return false;
+    std::array<uint16_t, max_rows - width + 1> order;
+    const int n = rows - width + 1;
+    for (int i = 0; i < n; ++i) order[i] = (uint16_t) i;
+    std::sort(order.begin(), order.begin() + n, [&](int a, int b) {
+        return std::lexicographical_compare(tokens + a, tokens + a + width, tokens + b, tokens + b + width);
+    });
+    int repeats = 0, words = 1;
+    for (int i = 1; i < n; ++i) {
+        const int32_t* a = tokens + order[i - 1];
+        const int32_t* b = tokens + order[i];
+        words += *a != *b;
+        repeats += std::equal(a, a + width, b);
+    }
+    // The sorted four-token sequences also group their starting tokens.
+    // A very small vocabulary can keep transfers cheap even after shuffling.
+    return words * 8 <= n || (words * 5 <= n && repeats * 2 >= n);
+}
+
+// A separate window tail follows the last whole piece. A short read of its own still needs to make progress.
+constexpr int prompt_bulk_rows(int remaining, int piece, int window_rows) {
+    const int tail = remaining % piece;
+    return remaining > tail && tail <= window_rows ? remaining - tail : remaining;
+}
+
+// A short tail can share the preceding piece's staging. Very short tails are
+// cheaper as separate windows, even with the experts already on the card.
+constexpr int prompt_lookahead(int remaining, int piece, bool alone) {
+    constexpr int kSeparateTailRows = 80;
+    if (alone && remaining > piece + kSeparateTailRows) return remaining;
+    return std::min(piece, remaining);
+}
+
+struct PromptPass {
+    int chunks;   // how many sets of streams and positions to request, subject to free space
+    int rows;     // upper bound on what this pass may consume
+};
+
+// Join adjacent pieces with their original chunk boundaries. Keep the final
+// piece and its eligible tail together if there is no room to join both pieces.
+constexpr PromptPass prompt_pass(int offered, int piece, int width, int capacity = 5) {
+    // With room for eight quarter-width chunks, two complete pieces can share their
+    // staged experts. Keep every row boundary and the existing tail policy.
+    if (offered >= 2 * piece && width * 4 == piece)
+        return {8, capacity >= 8 ? 2 * piece : piece};
+    if (offered > piece && width * 2 == piece) {
+        // A three-buffer read can carry a third full chunk whenever there is
+        // room. Keep short tails on their existing grouping and arithmetic.
+        if (width == 8192 && capacity == 3 && offered >= 3 * width &&
+            (offered % width == 0 || offered % width > 320))
+            return {3, 3 * width};
+        // A final pair of chunks can follow two full pieces on the existing
+        // staging. Leave window-sized or very short tails in the old plan.
+        if (offered > 2 * piece + width && offered <= 3 * piece &&
+            prompt_lookahead(offered - 2 * piece, width, true) > width)
+            return {6, capacity >= 6 ? offered : capacity >= 4 ? 2 * piece : piece};
+        if (offered <= piece + width) return {3, capacity >= 3 ? offered : piece};
+        const int next = prompt_lookahead(offered - piece, piece, true);
+        const bool with_tail = next > piece && next <= piece + width;
+        const int chunks = with_tail ? 5 : 4;
+        const int rows = piece + (with_tail ? next : std::min(next, piece));
+        return {chunks, capacity >= chunks ? rows : piece};
+    }
+    const int rows = std::min(offered, piece);
+    return {(rows + width - 1) / width, rows};
+}
+
+// A resumed read may leave a separate short window suffix. Keep the
+// final two full chunks and that suffix in their original passes. Group
+// only complete earlier chunks, without changing the projection widths.
+constexpr bool pair_prompt_interior(int total, int64_t done, int offered, int width, int capacity, int planned) {
+    constexpr int piece = 16384;
+    if (width != piece || capacity != 1 || planned != piece || total <= 4 * piece ||
+        total > (1 << 20) || done < 0 || done >= total || done % piece || total - done != offered)
+        return false;
+    const int tail = total % piece;
+    return tail > 0 && tail <= 320 && offered / piece >= 4;
+}
+
+// The first half holds streams and row indices for a second full chunk.
+// The second holds one additional update and both routed results.
+// Leave the index-sized remainder unused, and a guard on each side.
+constexpr bool pair_prompt_fit(uint64_t bytes, uint64_t left, uint64_t guard) {
+    constexpr uint64_t stride = 16384ull * (3 * 3072 * 4 + 2 * 4);
+    return bytes == stride && guard && guard % 256 == 0 && left % 256 == 0 &&
+           guard <= left / 2 && left - 2 * guard >= 2 * stride;
+}
+
+// Three pairs of complete chunks can use two triples. Stop on a common
+// boundary before the last pair. Removing the short-tail guard above
+// would move e.g. the last 31 rows of 4 * 8192 + 31 from windows to a
+// staged chunk. Exclude odd counts of full chunks and split requests.
+constexpr bool prompt_three_prefix(int total, int64_t done, int offered, int width, int capacity, int planned) {
+    constexpr int piece = 16384;
+    if (width != piece / 2 || capacity != 3 || planned != piece || total < 4 * piece || total > (1 << 20) ||
+        done < 0 || done >= total || done % (3 * width) || total - done != offered) return false;
+    const int tail = total % piece;
+    const int stop = (total / piece - 1) / 3 * (3 * piece);
+    return tail > 0 && tail <= 320 && done < stop;
+}
+
+// With a short last slice, capacity can decide whether it uses the
+// prompt or window path. Preserve the old capacity in that case.
+constexpr bool can_join(int rows, int piece) {
+    const int tail = rows % (piece / 2);
+    return rows > piece && (!tail || tail > 320);
+}
+
+// Multiple full chunks can share a single staging pass without changing
+// their row boundaries. Respect a small tail held for window kernels.
+constexpr PromptPass joined_pass(int offered, int piece, int width, int capacity) {
+    if (width == piece && offered > piece + 320)
+        return {2, capacity >= 2 ? std::min(offered, 2 * piece) : piece};
+    const auto ordinary = prompt_pass(offered, piece, width, capacity);
+    if (width * 2 == piece && offered > 3 * piece && can_join(offered, piece)) {
+        // Join the final piece only when every chunk fits. Otherwise
+        // leave at least one full chunk beside the tail, so an earlier
+        // document checkpoint can still use the final pass's scratch.
+        if (offered <= 4 * piece) {
+            const int chunks = (offered + width - 1) / width;
+            return {chunks, capacity >= chunks ? offered : ordinary.rows};
+        }
+        return {6, capacity >= 6 ? 3 * piece : ordinary.rows};
+    }
+    return ordinary;
+}
+
+// On a resumed 4K read, four old passes of three chunks can become
+// three passes of four. Stop at a common boundary before the last pass.
+// No rider, window tail or partly filled piece participates.
+constexpr int prompt_four_prefix(int rows) {
+    constexpr int width = 4096, period = 12 * width;
+    if (rows <= period || rows > (1 << 20)) return 0;
+    const int short_piece = rows % (4 * width);
+    if ((short_piece && short_piece <= width) || (rows % width && rows % width <= 320)) return 0;
+    return (rows - 1) / period * period;
+}
+
+// Stage and both guards have already been paid for. The full old work
+// and its two extra streams must fit contiguously in the current loan.
+// Require actual layout savings for the third extra stream as well.
+constexpr bool fourth_stream_fits(uint64_t room, uint64_t work, uint64_t stream, uint64_t before, uint64_t after) {
+    return stream && work <= room && stream <= (room - work) / 2 &&
+           before <= work && after <= before && stream <= before - after;
+}
+
+// Size the full chunks first. Only their last pass may use a separate short stream.
+// pass_chunks checks the actual capacity of that stream after the width is known.
+constexpr int prompt_pass_rows(int offered, int piece, int width, int capacity, bool joined, int ride) {
+    const int tail = ride > 0 && offered > ride && offered % piece == ride ? ride : 0;
+    const int whole = offered - tail;
+    const auto plan = joined ? joined_pass(whole, piece, width, capacity)
+                             : prompt_pass(whole, piece, width, capacity);
+    return plan.rows == whole ? offered : plan.rows;
+}
+
+// A long solo read can already own many more backed cells than it has filled.
+// Fit the stream buffers for one more complete pass at the far end of that
+// allocation. Leave a full chunk untouched after the last row of both passes.
+// Limit all byte products to the 1M-position path and keep each buffer aligned.
+constexpr int64_t prompt_tail_offset(int width, int chunks, int rows, int64_t start, int64_t end,
+                                     int64_t backed, int64_t stride, int64_t bytes) {
+    if (width != 4096 || chunks < 2 || chunks > 4 || rows != chunks * width ||
+        start < 0 || start >= end || start % width || end < (1 << 19) || end > (1 << 20) || end > backed ||
+        stride <= 0 || stride > (1 << 20) || bytes <= 0 || bytes > (1 << 29) || bytes % 256) return 0;
+    const int64_t offset = end * stride / 256 * 256 - chunks * bytes;
+    return offset >= (start + 2 * rows + width) * stride ? offset : 0;
+}
+
+// Exclusive row counts inside one chunk. A zero count skips that cut.
+struct SnapshotRows {
+    int earlier = 0;
+    int root = 0;
+    int nearby = 0;
+    int interior = 0;
+};
+
+// The final pass owns idle window scratch until it returns to the serving thread.
+// In particular a following window tail must never overwrite the saved state.
+struct PromptCapture {
+    int chunk = -1;
+    int count = 0;
+    constexpr int rows_in(int s) const { return s == chunk ? count : 0; }
+};
+
+constexpr PromptCapture prompt_capture(int64_t pos, int64_t end, int64_t start, int rows, int width,
+                                       int history, int capacity) {
+    if (rows <= 0 || width <= 0 || history < 1 || history > capacity || end - start != rows ||
+        pos <= start || pos >= end) return {};
+    const int n = (int) (pos - start);
+    const int chunk = (n - 1) / width, count = n - chunk * width;
+    if (count < history) return {};
+    return {chunk, count};
+}
+
+// An earlier full chunk in this pass can supply the state before the
+// final chunk. Never request a split or infer equivalent shorter GEMMs.
+constexpr PromptCapture preceding_prompt_chunk(int rows, int width, int chunks, int windows) {
+    if (width < 4096 || width > 16384 || rows <= width || windows < 0) return {};
+    const int last = (rows - 1) / width;
+    if (last + 1 != chunks || rows - last * width <= windows) return {};
+    return {last - 1, width};
+}
+
+}  // namespace basalt::models::mistral5

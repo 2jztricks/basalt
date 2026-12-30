@@ -139,6 +139,11 @@ public:
     bool can_keep_for_prompt() const { return s_.keep_direct && direct_vram_ssd_ && ext_per_layer_ && homes_.main && !tier_failed_; }
     bool keeping_for_prompt() const { return !kept_direct_.empty(); }
     bool grow(bool live_fit = false);
+    /// Recheck the live memory floor before exposing newly opened automatic copies.
+    bool grow_above_floor(std::string& err);
+    /// A settled extension can survive a cache grow. Map only the cache between prepare and commit.
+    bool prepare_extension_remap();
+    bool commit_extension_remap(const std::function<bool()>& while_closed);
     /// Splits `grow` into async open/enqueue and final stream sync so multi-card callers can overlap cards.
     void grow_start(bool live_fit = false);
     bool grow_finish();
@@ -174,6 +179,7 @@ public:
     int64_t mapped_base() const { return cache_.mapped_bytes() + (ext_partial_lend() ? ext_.mapped_bytes() : 0); }
     /// Queue up to n displaced copies for free slots after launch. They land at the next settle().
     void refill(int n);
+    bool refilling() const { return refill_; }
     int64_t mapped_ext() const { const int64_t m = ext_.mapped_bytes(); return m > (int64_t) ext_lent_bytes_ ? m - (int64_t) ext_lent_bytes_ : 0; }
     bool lend_bytes(uint64_t bytes, bool scratch = false, uint64_t preserve = 0, int staged_layers = 0);
     bool reclaim_to(int64_t boundary, std::string& err);
@@ -234,6 +240,10 @@ public:
     /// Issue queued copies after ev on any card. Callers with their own placement tables settle them later.
     void issue_after(int layer, cudaEvent_t ev);
     void issue_after_layers(int layer_lo, int layer_hi, cudaEvent_t ev);
+    /// Read immutable homes into their reserved RAM slots while the current window only reads them.
+    /// Return the first layer of a whole-layer suffix of at most tail writes. All device writes
+    /// still require issue_after with the layer's own or a later completion event.
+    bool stage_evictions(size_t tail, int& first, std::string& err);
     static constexpr int kAllPieces = 1 << 20;
     /// Fetch selected pinned misses into main or peer slots, mark them fetched and return the main-link count.
     /// await_fetch orders the main stream. For direct reads, await_reads and finish the CPU batch before
@@ -357,6 +367,8 @@ public:
     int64_t hits() const { return hits_; }
     int64_t lookups() const { return hits_ + cpu_; }
     int64_t offloaded() const { return fetched_ + peer_hits_; }
+    /// Count of accepted promotions, including those queued but not yet landed.
+    int64_t promotions() const { return promoted_; }
     /// Of `offloaded`, the lookups whose expert a second card held; the rest are bus copies.
     int64_t peer_lookups() const { return peer_hits_; }
     /// Of the CPU's, those read from the file.
@@ -442,6 +454,9 @@ private:
     /// A layer split's stage: each stage opens a tier of its own on the card that runs its layers.
     bool split_stage() const { return s_.profile_layers > 0 && peers_.empty(); }
     bool load_ram(core::LoadPlan& reads, std::string& err);
+    bool plan_mxfp4(int target_layers, std::string& err, core::LoadPlan* reads,
+                    std::function<void(int)>& on_layer);
+    bool read_layout_settled_ = false;
     bool land_ram(std::string& err);
     bool open_share(size_t card, std::string& err);
     void tune_share(size_t card);
@@ -467,10 +482,10 @@ private:
     /// the copies (a placement the next lookup sees whatever the timing).
     bool restore(bool ranked_too, bool defer_peer = false);
     void promote_pinned(int layer, const Lookup& lk, int i);
-    void restore_enqueue(bool ranked_too);
+    void restore_enqueue(bool ranked_too, const std::vector<int32_t>* previous = nullptr);
     bool restore_deferred(bool ranked_too);
     bool finish_deferred_restore(bool cancel_queued);
-    bool bulk_place(int layer, int e, uint64_t stamp = 0);   ///< `stamp` 0: the next tick; else the recency the expert starts with
+    bool bulk_place(int layer, int e, uint64_t stamp = 0, const std::vector<int32_t>* previous = nullptr);   ///< `stamp` 0: the next tick; else the recency the expert starts with
     bool place_with_reloc(int layer, int e, bool allow_base, uint64_t stamp = 0);
     bool rebalance_weighted_base(uint64_t& free_b, uint64_t room, std::string& err);
     bool resize_weighted_base(uint64_t& free_b, uint64_t room, std::string& err);
@@ -578,7 +593,8 @@ private:
     /// Maximum ext_ slots per layer fitting into `free_b - room_reserve - floor_b` under multi-class sizing.
     int64_t fit_tiered_ext_slots(uint64_t free_b, uint64_t room_reserve, uint64_t floor_b, int64_t cap) const;
     /// Extension slots per layer that fit the card's current free memory, bounded by `cap`.
-    int64_t fit_ext_slots(int64_t cap, bool live_fit = false) const;
+    int64_t fit_ext_slots(int64_t cap, bool live_fit = false, std::string* failure = nullptr) const;
+    void start_extension(bool live_fit, std::string* failure);
     /// Least-used idle peer slot in `layer` (global slot index, or -1 if every slot is in use this tick).
     int32_t oldest_peer_slot(int layer, uint64_t& best_stamp, uint16_t& best_looks) const;
     /// Moves (layer, e) into the second card when peer promotion beats the main card by age, bandwidth, and load.
@@ -629,6 +645,7 @@ private:
     void keep_hottest_ext(const std::vector<int64_t>& keep_ext);
     bool refill_ = false;                   ///< recall_ holds experts that refill() brings back,
     int refill_at_ = 0;                     ///< from this layer on
+    std::vector<int32_t> ext_prev_;         ///< storage for one settled owner snapshot
     std::vector<int32_t> ext_phys_;         ///< [ext logical slot] physical slot in ext_ (empty when identity)
     std::vector<int64_t> ext_live_;         ///< [layer] active ext_ slots while ext_lent_bytes_ > 0 (empty when full)
     uint64_t ext_lent_bytes_ = 0;           ///< ext_ mapped tail on loan as prompt scratch

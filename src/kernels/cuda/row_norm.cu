@@ -5,6 +5,7 @@
 
 #include "basalt/kernels/mhc.hpp"
 #include "basalt/kernels/pdl.hpp"
+#include "basalt/kernels/q8_1_fm.cuh"
 #include "basalt/throw.hpp"
 
 #include <cuda_runtime.h>
@@ -97,6 +98,44 @@ add_rms_norm_kernel(const float* __restrict__ x, const float* __restrict__ y, co
         if (sum) reinterpret_cast<float4*>(sum + row)[i] = t;
     }
     rms_scale_store(v, n, w, eps, out + row, red);
+}
+
+// Two concurrent blocks share the input. Keep the existing arithmetic in rms_scale_store.
+__global__ void __launch_bounds__(kThreads)
+rms_norm_pair_kernel(const float* x, const float* wa, const float* wb, int n, float eps, float* a, float* b) {
+    __shared__ float red[kThreads / 32];
+    float4 v[kMaxVec];
+#pragma unroll
+    for (int i = 0; i < kMaxVec; ++i) {
+        const int k = threadIdx.x + i * kThreads;
+        if (k < n / 4) v[i] = reinterpret_cast<const float4*>(x)[k];
+    }
+    rms_scale_store(v, n, blockIdx.x ? wb : wa, eps, blockIdx.x ? b : a, red);
+}
+
+template <bool Third>
+__global__ void __launch_bounds__(kThreads)
+rms_norm_sum_kernel(const float4* a, const float4* b, const float4* c, const float* w, int n, float eps,
+                    float4* residual, float* out) {
+    pdl_wait();
+    __shared__ float red[kThreads / 32];
+    float4 v[kMaxVec];
+#pragma unroll
+    for (int i = 0; i < kMaxVec; ++i) {
+        const int k = threadIdx.x + i * kThreads;
+        if (k < n / 4) {
+            const float4 u = a[k], t = b[k];
+            float4 sum = make_float4(u.x + t.x, u.y + t.y, u.z + t.z, u.w + t.w);
+            if constexpr (Third) {
+                const float4 r = c[k];
+                sum = make_float4(sum.x + r.x, sum.y + r.y, sum.z + r.z, sum.w + r.w);
+            } else {
+                residual[k] = sum;
+            }
+            v[i] = sum;
+        }
+    }
+    rms_scale_store(v, n, w, eps, out, red);
 }
 
 // Stage: collapse the four hyper-connection streams of one token with pre[0..3] (the arithmetic of hc_pre), store
@@ -208,6 +247,71 @@ layernorm_rows_kernel(const float* __restrict__ x, const float* __restrict__ w, 
     }
 }
 
+// Eight lanes own a consecutive Q8_1 block. Keep native_quantize_q8_1's
+// XOR sum order (16,8,4 across lanes followed by 2,1 within each float4).
+__device__ __forceinline__ void norm_put4(float4 y, Q81Fm* out, int i) {
+    float maximum = fm_max(fm_max(fm_abs(y.x), fm_abs(y.y)), fm_max(fm_abs(y.z), fm_abs(y.w)));
+    float4 s = y;
+#pragma unroll
+    for (int delta = 4; delta != 0; delta >>= 1) {
+        maximum = fm_max(maximum, __shfl_xor_sync(0xffffffffu, maximum, delta));
+        s.x = fm_add(s.x, __shfl_xor_sync(0xffffffffu, s.x, delta));
+        s.y = fm_add(s.y, __shfl_xor_sync(0xffffffffu, s.y, delta));
+        s.z = fm_add(s.z, __shfl_xor_sync(0xffffffffu, s.z, delta));
+        s.w = fm_add(s.w, __shfl_xor_sync(0xffffffffu, s.w, delta));
+    }
+    const float sum = fm_add(fm_add(s.x, s.z), fm_add(s.y, s.w));
+    const float d = q8_1_finite(fm_div(maximum, 127.f));
+    Q81Fm& dst = out[i >> 3];
+    const char4 codes = make_char4(q8_1_code_fm(y.x, d, maximum), q8_1_code_fm(y.y, d, maximum),
+                                  q8_1_code_fm(y.z, d, maximum), q8_1_code_fm(y.w, d, maximum));
+    *reinterpret_cast<char4*>(dst.qs + 4 * (i & 7)) = codes;
+    if ((i & 7) == 0) dst.ds = q8_1_ds(d, sum);
+}
+
+// Same 256-thread float4 row partition, two block totals and affine
+// operations as layernorm_rows_kernel. Only the final store changes.
+__global__ void __launch_bounds__(kThreads)
+layernorm_q8_3072_kernel(const float4* __restrict__ x, const float4* __restrict__ w, const float4* __restrict__ b,
+                         int n, float eps, Q81Fm* __restrict__ out) {
+    static_assert(3 * 4 * kThreads == 3072 && sizeof(Q81Fm) == 36);
+    __shared__ float red[kThreads / 32];
+    const int t = threadIdx.x;
+    float4 wv[3], bv[3], v[3];
+    pdl_launch_dependents();
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        wv[c] = w[t + c * kThreads];
+        bv[c] = b[t + c * kThreads];
+    }
+    pdl_wait();
+    const float4* xr = x + (size_t) blockIdx.x * (3072 / 4);
+    float s = 0.f;
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        v[c] = xr[t + c * kThreads];
+        s += (v[c].x + v[c].y) + (v[c].z + v[c].w);
+    }
+    const float mean = block_total(s, red) / (float) n;
+    float q = 0.f;
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        v[c].x -= mean, v[c].y -= mean, v[c].z -= mean, v[c].w -= mean;
+        q = fmaf(v[c].x, v[c].x, q);
+        q = fmaf(v[c].y, v[c].y, q);
+        q = fmaf(v[c].z, v[c].z, q);
+        q = fmaf(v[c].w, v[c].w, q);
+    }
+    const float inv = rsqrtf(block_total(q, red) / (float) n + eps);
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const float4 a = wv[c], b0 = bv[c];
+        const float4 y = make_float4(fmaf(v[c].x * inv, a.x, b0.x), fmaf(v[c].y * inv, a.y, b0.y),
+                                     fmaf(v[c].z * inv, a.z, b0.z), fmaf(v[c].w * inv, a.w, b0.w));
+        norm_put4(y, out + (size_t) blockIdx.x * (3072 / 32), t + c * kThreads);
+    }
+}
+
 void check_geometry(int n) {
     if (n % 4 || n > 4 * kMaxVec * kThreads) basalt::throw_invalid("row norm: unsupported width");
 }
@@ -231,6 +335,22 @@ void add_rms_norm(const float* x, const float* y, const float* z, const float* w
     if (!stream) cudaStreamSynchronize(nullptr);
 }
 
+void rms_norm_pair(const float* x, const float* wa, const float* wb, int n, float eps, float* a, float* b, void* stream) {
+    check_geometry(n);
+    rms_norm_pair_kernel<<<2, kThreads, 0, (cudaStream_t) stream>>>(x, wa, wb, n, eps, a, b);
+    if (!stream) cudaStreamSynchronize(nullptr);
+}
+
+void rms_norm_sum(const float* a, const float* b, const float* c, const float* w, int n, float eps, float* residual,
+                  float* out, void* stream) {
+    check_geometry(n);
+    if (!c && !residual) basalt::throw_invalid("row norm: missing residual output");
+    launch_pdl(c ? rms_norm_sum_kernel<true> : rms_norm_sum_kernel<false>, dim3(1), dim3(kThreads), 0,
+               (cudaStream_t) stream, (const float4*) a, (const float4*) b, (const float4*) c, w, n, eps,
+               (float4*) residual, out);
+    if (!stream) cudaStreamSynchronize(nullptr);
+}
+
 void hc_pre_rms_norm(const float* x, const float* pre, int pre_stride, const float* w, int n_tokens, int n, float eps,
                      float* cur, float* out, void* stream) {
     check_geometry(n);
@@ -250,6 +370,13 @@ void layernorm_rows(const float* x, const float* w, const float* b, int n_tokens
     check_geometry(n);
     if (n_tokens <= 0) return;
     layernorm_rows_kernel<<<n_tokens, kThreads, 0, (cudaStream_t) stream>>>(x, w, b, n, eps, out);
+    if (!stream) cudaStreamSynchronize(nullptr);
+}
+
+void layernorm_q8_3072(const float* x, const float* w, const float* b, int n_tokens, float eps, void* out, void* stream) {
+    if (n_tokens <= 0) return;
+    launch_pdl(layernorm_q8_3072_kernel, dim3(n_tokens), dim3(kThreads), 0, (cudaStream_t) stream,
+               (const float4*) x, (const float4*) w, (const float4*) b, 3072, eps, (Q81Fm*) out);
     if (!stream) cudaStreamSynchronize(nullptr);
 }
 

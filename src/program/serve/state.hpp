@@ -9,6 +9,7 @@
 #include "idle_expiry.hpp"
 #include "park_route.hpp"
 #include "stay_awake_sync.hpp"
+#include "wide_verify.hpp"
 #include "basalt/core/checkpoint_transfer.hpp"
 #include "basalt/core/conversation_cache.hpp"
 #include "basalt/core/conversation_prefault.hpp"
@@ -136,6 +137,8 @@ public:
             std::optional<basalt::program::grammar::PackVocab>& vocab_tables);
     // the stdin reader thread and split-pipeline worker use this object's state: they end before the object does
     virtual ~Runtime();
+    // Use one buffered file for the initial draw and all slot windows.
+    static std::FILE* draft_log();
     int execute();
     Flow dispatch();
     int run_requests();
@@ -192,7 +195,7 @@ public:
     /// sheds parked conversations first, as capture_admit_shedding does, and refuses only if that frees too little.
     bool admit_parking(uint64_t need, basalt::core::ConversationFloor floor, const char* what, size_t tokens,
                        uint64_t snapshot_bytes, bool shed = false);
-    virtual bool park_current(size_t held, int64_t kept) = 0;
+    virtual bool park_current(basalt::core::ConversationCharge held, int64_t kept) = 0;
     virtual bool copy_from_slot(int b, const ConvCheckpoint* at, std::string& e) = 0;
     /// Waits for the checkpoint save still on its way to the host, if any; a save that failed drops its checkpoint.  Every
     /// reader of a checkpoint's bytes (a restore, a copy, a park) calls it first.
@@ -344,7 +347,7 @@ public:
     /// Session `s`'s running state at `to` (the conversation `ids[0..to)`, its pictures `imgs`) into `c`: snapshotted on
     /// the device now, it moves to the host while the work goes on (ckd).
     bool capture_check(basalt::model::ModelSession& s, int64_t to, ConvCheckpoint::Source source, const int32_t* ids,
-                       std::vector<ImgKey> imgs, ConvCheckpoint& c);
+                       std::vector<ImgKey> imgs, ConvCheckpoint& c, const basalt::core::RunningState* ready = nullptr);
     /// The session's running state was refused (a model that keeps no checkpoint, or none at that position) by the last
     /// capture_check or conversation capture: the caller goes on without that checkpoint or parked copy instead of
     /// failing the request, and the conversation is read again when it returns.
@@ -431,7 +434,11 @@ public:
     bool series_continues(const basalt::model::ModelSession& session, const basalt::spec::SuffixDrafter& index,
                           size_t generated, int rows, int64_t pos, int64_t room, int32_t* out) const;
     std::mutex gent_mu{};
-    std::map<uint64_t, std::vector<int32_t>> gent_ids{};   // tokenized prompts waiting for their request line, by sequence
+    struct TextInput {
+        std::vector<int32_t> ids;
+        bool plain = false;
+    };
+    std::map<uint64_t, TextInput> gent_ids{};   // tokenized prompts waiting for their request line, by sequence
     uint64_t gent_seq{};
     // ---- the slots: a prompt the server sends once (`PROMPT`: text the engine tokenizes, `PROMPTI`: ids) and then names by
     // handle (`#<handle>[+<id>,...]` where a GEN line has its ids), so a request that runs in several engine runs or
@@ -441,6 +448,7 @@ public:
     struct HeldPrompt {
         std::vector<int32_t> ids;
         bool media = false;   ///< its pictures are placed by the request that reads it: a held conversation meets it only as an exact prefix
+        bool unmarked = false;   ///< verified plain text from PROMPT, never PROMPTI or media
     };
     std::map<uint64_t, HeldPrompt> prompts{};
     /// Prompts held at once at most: past it the oldest goes (a request that never freed its prompt). Every slot's request
@@ -569,6 +577,7 @@ public:
         basalt::spec::WideCopy wide_copy;   // how wide the request's copies go while it samples or a grammar holds it
         int pen_n = 0;                 ///< the request's penalty window (penalty_last_n; 0: no penalties)
         int64_t windows = 0;   ///< the request's windows in this slot, for BDONE
+        WideVerify wide_verify;
         int64_t solo_windows = 0;   ///< consecutive windows with no other active slot
         int64_t drafts_accepted = 0, drafts_offered = 0;   ///< the request's draft tokens, for BDONE
         // the request's part before the slot, for the summary line its end prints (as a solo request's): the prompt clause,

@@ -42,7 +42,7 @@ model::Result Session::read_image_group(const model::PrefillImageSpan* images, i
     prompt_->ride(0);
     prompt_->expect(0);
     bool windows = false;
-    if (!prompt_->begin(stream_, plan.rows_each, windows, err, plan.streams))
+    if (!prompt_->begin(stream_, plan.rows_each, windows, err, false, plan.streams))
         return {model::Status::Error, "mistral5: " + err};
     if (windows || prompt_->routed() || prompt_->chunk_rows() < plan.rows_each || prompt_->pass_cap() < plan.streams) {
         if (text) {
@@ -73,7 +73,7 @@ model::Result Session::read_image_group(const model::PrefillImageSpan* images, i
     } stop_scope{stop_};
     stop_ = callbacks.stop ? &callbacks.stop : nullptr;
     int rows = plan.rows_total;
-    if (!prefill_step(nullptr, nullptr, rows, images[0].pos, windows, err, callbacks, 0, images, plan.images, text))
+    if (!prefill_step(nullptr, nullptr, rows, images[0].pos, windows, err, callbacks, 0, nullptr, images, plan.images, text))
         return {model::Status::Error, "mistral5: " + err};
     if (rows != plan.rows_total) {
         if (callbacks.stop && callbacks.stop()) return {};

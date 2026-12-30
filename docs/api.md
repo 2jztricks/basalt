@@ -13,6 +13,16 @@ check that both pages still render.
   `/status`, `/v1/status`) and the controls (`/v1/load`, `/v1/unload`, `/sleep`, `/wake`, `/pause`, `/v1/vram`,
   `/v1/trace`, `/v1/cache/clear`, `/v1/answer_now`), with the llama.cpp and KoboldCpp compatibility routes
   (`/apply-template`, `/api/v1/generate`, `/api/extra/generate/stream`, `/api/extra/tokencount`).
+- In a streamed Chat Completion, set `"timings_per_token": true` to receive live `timings` with each token.
+  The rate starts after the first token interval. The final chunk keeps the engine totals.
+- When the engine reports timings, `/v1/responses` includes `timings` in the final response object.
+  For streams, look in `response` on the `response.completed` or `response.incomplete` event.
+- On `/v1/responses`, replay a `custom_tool_call` with its text `input` and return a `custom_tool_call_output`
+  with the same `call_id`. For client-side tool search, replay the `tool_search_call` and a `tool_search_output`
+  listing the tools or namespaces found. Keep `tool_search` in `tools` to make discovered functions available
+  to the model. Replay advertises only entries with `type: "function"` or no `type`, including namespace
+  members. To make a `custom` tool available, declare it directly in `tools` or in a namespace there.
+  An `additional_tools` item supplies tool definitions only when the top-level `tools` field is absent.
 - On `/v1/responses`, replayed `compaction` or `context_compaction` snapshots leave one
   `[Compacted context unavailable]` notice in the system prompt. Send readable conversation items too.
   A snapshot alone returns HTTP 400.
@@ -74,6 +84,10 @@ check that both pages still render.
   before running a tool. The arguments may already be valid JSON when the stream ends before the call's closing marker.
   A truncated reply ends with `length` (`max_tokens` on `/v1/messages`, `incomplete` on `/v1/responses`).
   A non-streaming reply omits the unfinished call.
+- On `/v1/chat/completions`, check `finish_reason` even when there are no `tool_calls`. A reply ending in
+  `"length"` can describe the next step and run out of tokens before the call starts. Treat that step as incomplete.
+  If `fit-max-tokens` shortened the output cap, compact the conversation before retrying. If the requested
+  `max_tokens` was too small, raise it within the available context. Keep the results of tools already run.
 - Authentication follows the server's `--api-key`: `Authorization: Bearer KEY` or `x-api-key`. The document and
   the two pages need no key; they carry none of the server's state.
 - On `/v1/chat/completions`, `/v1/responses`, `/v1/messages` and `/v1/messages/count_tokens`, an image part may
@@ -87,6 +101,24 @@ check that both pages still render.
   One request may resolve at most 64 MiB of UUID image bytes, counting each repeated reference.
   Eviction or a server restart makes a reference return HTTP 400 with `Cache miss for image at index N but data
   is not provided.` Resend the image data in that case. Image file and URL access checks apply on upload.
+- To inspect part of a retained image, add `"uuid_crop": [left, top, right, bottom]` to the image part.
+  For example, `{"type":"image_url","image_url":null,"uuid":"frame-1","uuid_crop":[80,40,300,120]}`
+  sends the model a 220 by 80 pixel region. Measure integer edges from the top left of the full image as
+  decoded by the server. JPEG orientation is applied first. PNG uses its stored rows even with an EXIF tag.
+  Right and bottom are exclusive. An empty or out-of-bounds region fails the request. A 16-bit RGB PNG with
+  a transparent colour key cannot be cropped without losing that key. Send the full image or crop it locally.
+  An upload **retains the entire image** under its UUID even when cropped. Crop locally before uploading
+  to withhold pixels.
+  Each crop counts its source pixels toward a combined 64 megapixel budget (64 × 1024 × 1024).
+  Both source and result count toward the UUID byte budget.
+- On Chat Completions, Responses, Messages and Messages token counts, add `"min_image_area_percent": 80`
+  at the top level to require a canvas with at least 80% of each input image's pixel count. Choose an
+  integer from 1 through 100. The check includes cached images and uses the cropped size for `uuid_crop`.
+  For example, a 1920×1080 screenshot fitted to 1540×868 retains about 64% of its area. It passes at 64
+  and fails at 65. If any image falls short or either size is unknown, the server refuses the request
+  before generation. It returns HTTP 400 or an error event if the stream has already opened while queued.
+  Encoding can still take time. Omit the field to keep the usual behavior. The area check cannot
+  guarantee that small text is readable.
 - Basalt's fields beyond OpenAI's (the reasoning effort tiers, `thinking`, `repetition_penalty`,
   `penalty_last_n`, `session_id`) are named in each request's schema and kept where the model takes them.
 - The three routes answer on both listeners of `--web-port`, as `/health` does: the API's documentation belongs

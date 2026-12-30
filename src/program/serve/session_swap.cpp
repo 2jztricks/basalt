@@ -3,16 +3,25 @@
 #include "err_line.hpp"
 #include "preempt_policy.hpp"
 #include "session_runtime.hpp"
+#include "basalt/core/progress.hpp"
 #include "basalt/model/image_pair.hpp"
+#include "basalt/platform/file.hpp"
 
 #include <cctype>
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <iomanip>
+#include <memory>
 #include <sstream>
+#include <string_view>
+#include <unordered_set>
 
 namespace basalt::program::serve {
 
-constexpr size_t kImagesAhead = 32;   // the pictures read ahead for encode_images
+// Limit speculative reads by both count and bytes. A larger input still runs on its own.
+constexpr size_t kImagesAhead = 32;
+constexpr size_t kImageBatchBytes = 64 << 20;   // two maximum-size uploads
 
 // The second read may move ahead of the first write only for distinct files. A different spelling or a link can
 // name the same file. Unknown paths (including a not-yet-created input) keep the serial read-after-write order.
@@ -80,7 +89,7 @@ basalt::model::Result SessionRuntime::preempt_for(int b, int64_t positions, basa
 bool SessionRuntime::swap_in(int b) {
     BSlot& sl = bs[(size_t) b];
     basalt::model::ModelSession& s = *sessions_[(size_t) b];
-    const int64_t want = std::min<int64_t>(sl.p + s.max_window(), o.max_context);
+    const int64_t want = std::min<int64_t>(sl.p + slot_window_reserve_rows(sl, s), o.max_context);
     // idle conversations leave VRAM for it first (pool_back), as for any running slot
     if (const basalt::model::Result backed = pool_back(b, want, true, /*force_yield=*/true); backed.status == basalt::model::Status::Refused) {
         // the pool could not back it: say why (once a second a slot) so a stall can be told from a spin
@@ -196,7 +205,7 @@ bool SessionRuntime::next_batch_window() {
             newest_swapped = b;
             continue;
         }
-        const int64_t want = std::min<int64_t>(sl.p + sessions_[(size_t) b]->max_window(), o.max_context);
+        const int64_t want = std::min<int64_t>(sl.p + slot_window_reserve_rows(sl, *sessions_[(size_t) b]), o.max_context);
         basalt::model::Result r = pool_back(b, want, true);
         // swap preemption: the newest running slot (younger than this one) gives its pages back, until this one fits
         for (auto it = order.rbegin(); r.status == basalt::model::Status::Refused && it != order.rend() && *it != b; ++it) {
@@ -383,7 +392,7 @@ void SessionRuntime::enc_command(const std::string& cmd) {
                                       basalt::vision::times_text(basalt::vision::group_times(v.indices, v.fps)));
             }
         }
-    } else {
+    } else try {
         std::istringstream in(cmd);
         std::string word;
         in >> word;
@@ -401,14 +410,23 @@ void SessionRuntime::enc_command(const std::string& cmd) {
             words.push_back(word);
         }
         if (words.empty() || words.size() % 2 != 0) fail = usage;
-        const auto read_image = [&](size_t i, std::vector<uint8_t>& bytes) {
-            if (std::FILE* fi = basalt::platform::open_file_utf8(words[i], "rb")) {
-                uint8_t buf[16384];
-                for (size_t got = 0; (got = std::fread(buf, 1, sizeof buf, fi)) > 0;)
-                    bytes.insert(bytes.end(), buf, buf + got);
-                std::fclose(fi);
+        // A literal read-after-write keeps the whole command serial. Aliases are checked at each read-ahead below.
+        bool serial = false;
+        std::unordered_set<std::string_view> earlier;
+        for (size_t i = 2; i < words.size(); i += 2) {
+            earlier.emplace(words[i - 1]);
+            if (earlier.count(words[i])) { serial = true; break; }
+        }
+        const auto read_image = [&](size_t i, std::vector<uint8_t>& bytes, size_t limit = SIZE_MAX) {
+            basalt::core::progress_beat();
+            std::unique_ptr<std::FILE, int (*)(std::FILE*)> fi(basalt::platform::open_file_utf8(words[i], "rb"), std::fclose);
+            if (!fi) return false;
+            uint8_t buf[16384];
+            for (size_t got = 0; (got = std::fread(buf, 1, sizeof buf, fi.get())) > 0;) {
+                if (got > limit - bytes.size()) return false;
+                bytes.insert(bytes.end(), buf, buf + got);
             }
-            return !bytes.empty();
+            return !bytes.empty() && !std::ferror(fi.get());
         };
         const auto finish_image = [&](size_t i, basalt::model::ImageEncoding image, Clock::time_point start) {
             basalt::core::progress_beat();   // pictures encoded together come back one by one
@@ -418,10 +436,13 @@ void SessionRuntime::enc_command(const std::string& cmd) {
                 basalt::log::info("basalt serve", "image %zu/%zu: grid %dx%d, %d rows, encoder %d ms",
                                   i / 2 + 1, words.size() / 2, image.grid.nx, image.grid.ny, image.n_rows, elapsed());
             std::FILE* fo = basalt::platform::open_file_utf8(words[i + 1], "wb");
-            const int we = errno;                           // the code from the failed open, before write_record/fclose touch it
-            const bool ok = fo && write_record(fo, image.rows, image.n_rows, image.grid);
-            if (fo) std::fclose(fo);
-            if (!ok) { fail = "cannot write " + words[i + 1] + (fo ? "" : " (errno " + std::to_string(we) + ")"); return; }
+            if (!fo) {
+                const int we = errno;
+                fail = "cannot write " + words[i + 1] + " (errno " + std::to_string(we) + ")";
+                return;
+            }
+            const bool ok = write_record(fo, image.rows, image.n_rows, image.grid);
+            if (std::fclose(fo) != 0 || !ok) { fail = "cannot write " + words[i + 1]; return; }
             std::string handle;
             if (retain) {
                 Block block;
@@ -440,33 +461,56 @@ void SessionRuntime::enc_command(const std::string& cmd) {
                               (handle.empty() ? "" : " media=" + handle));
         };
         for (size_t i = 0; i + 1 < words.size() && fail.empty();) {
-            basalt::core::progress_beat();
             std::vector<uint8_t> first_bytes;
             if (!read_image(i, first_bytes)) { fail = "cannot read the image " + words[i]; break; }
-            if (i + 3 < words.size() && session().batches_images()) {
+            if (!serial && i + 3 < words.size() && session().batches_images()) {
                 // A picture is read ahead while the output before it does not exist yet, so its file cannot be that output.
                 std::vector<std::vector<uint8_t>> files;
+                size_t held = first_bytes.size();
                 files.push_back(std::move(first_bytes));
                 std::error_code ec;
                 for (size_t j = i + 2; j + 1 < words.size() && files.size() < kImagesAhead; j += 2) {
                     const std::string& out = words[j - 1];
                     if (std::filesystem::exists(std::filesystem::path{std::u8string(out.begin(), out.end())}, ec) || ec) break;
-                    const std::string& in = words[j];
-                    if (!std::filesystem::is_regular_file(std::filesystem::path{std::u8string(in.begin(), in.end())}, ec)) break;
+                    uint64_t length = 0;
+                    if (held >= kImageBatchBytes || !basalt::platform::file_size(words[j], length) ||
+                        !length || length > kImageBatchBytes - held) break;
                     std::vector<uint8_t> bytes;
-                    if (!read_image(j, bytes)) break;   // reported when its turn comes, after the pictures before it
+                    bytes.reserve((size_t) length);
+                    if (!read_image(j, bytes, (size_t) length)) break;   // retry in order after writing the valid prefix
+                    held += bytes.size();
                     files.push_back(std::move(bytes));
                 }
                 if (files.size() > 1) {
                     auto start = Clock::now();
+                    size_t written = 0, group_size = 0, remaining = 0;
+                    int group_ms = 0;
                     const basalt::model::Result er = session().encode_images(files, [&](size_t n, basalt::model::ImageEncoding&& image) {
-                        // Concurrent batch members carry their own encoder time, including preparation.
+                        if (!fail.empty()) return false;
+                        const size_t group = image.group_size;
+                        if (n != written || n >= files.size() || !group || (remaining ? group != group_size : group > files.size() - n)) {
+                            fail = "invalid image write order";
+                            return false;
+                        }
+                        // Divide shared encoder time once, preserving whole milliseconds. Concurrent pictures supply
+                        // their own encoder times. Each picture pays for its own write and cache registration.
+                        if (group > 1) {
+                            if (!remaining) {
+                                remaining = group_size = group;
+                                group_ms = ms_since(start);
+                            }
+                            image.encoder_ms = group_ms / (int) remaining;
+                            group_ms -= image.encoder_ms;
+                            --remaining;
+                        }
                         if (image.encoder_ms >= 0) start = Clock::now();
                         finish_image(i + n * 2, std::move(image), start);
+                        ++written;
                         start = Clock::now();
                         return fail.empty();
                     });
                     if (!er.ok() && fail.empty()) fail = er.message.empty() ? "image encoding failed" : er.message;
+                    if (fail.empty() && (written != files.size() || remaining)) fail = "incomplete image encoding";
                     i += files.size() * 2;
                     continue;
                 }
@@ -475,7 +519,7 @@ void SessionRuntime::enc_command(const std::string& cmd) {
             const auto te = Clock::now();
             basalt::model::ImageEncoding first;
             // An output reused as the next input must be written before that input is read.
-            if (i + 3 < words.size() && session().pairs_images() && independent_image_input(words[i + 1], words[i + 2])) {
+            if (!serial && i + 3 < words.size() && session().pairs_images() && independent_image_input(words[i + 1], words[i + 2])) {
                 std::vector<uint8_t> second_bytes;
                 if (!read_image(i + 2, second_bytes)) {
                     // No pair was offered. Preserve stock serial side effects for the valid first image before reporting
@@ -515,6 +559,8 @@ void SessionRuntime::enc_command(const std::string& cmd) {
                 i += 2;
             }
         }
+    } catch (const std::exception& e) {
+        if (fail.empty()) fail = *e.what() ? e.what() : "image encoding failed";
     }
     images_done.finish();
     // the server raises the refusal to the client; the engine log keeps it beside the cache and KV lines that explain it

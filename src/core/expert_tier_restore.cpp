@@ -7,11 +7,77 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <vector>
 
 namespace basalt::core {
 
-void ExpertTier::restore_enqueue(bool ranked_too) {
+// Take a snapshot only when every logical slot has a known owner and no outstanding work.
+// The extension may be depth-interleaved and differently sized at each layer.
+bool ExpertTier::prepare_extension_remap() {
+    if (tier_failed_ || frozen() || exact_per_layer_ > 0 || lead_on_ || direct_vram_ssd_ || s_.shared_pool ||
+        !peers_.empty() || reads_open() || partial_lend() || lent_bytes() || lent_per_layer_ ||
+        has_deferred_restore() || refilling() || ext_loan_zero_pending_ || !ext_live_.empty() ||
+        homes_.main <= 0 || per_layer_ != homes_.main || closed_wanted(0) ||
+        ext_per_layer_ <= 0 || ext_per_layer_ != ext_n_ || any_per_expert() ||
+        !base_cap_.empty() || !ext_cap_.empty() || recalled() ||
+        !queue_.empty() || !pending_.empty() || claims_ || !bulk_pending_.empty() || !d2d_pending_.empty() ||
+        bulk_submit_failed_ || base_zero_pending_ || ext_zero_pending_ || !cache_.valid() || !ext_.valid())
+        return false;
+    const size_t nb = (size_t) base_slots(), count = (size_t) ext_slots();
+    if (!count || ext_.slots() != (int64_t) count || ext_.full_slots() != (int64_t) count ||
+        owner_.size() != nb + count || busy_.size() != nb + count || tick_ > UINT64_MAX - count ||
+        (!ext_phys_.empty() && ext_phys_.size() != count)) return false;
+    for (size_t s = 0; s < nb; ++s)
+        if (owner_[s] < 0 || busy_[s]) return false;
+    for (int l = 0; l < n_layers_; ++l) {
+        const int64_t lo = ext_lo(l), end = lo + ext_n(l);
+        for (int64_t i = lo; i < end; ++i) {
+            const size_t s = nb + (size_t) i;
+            const int e = owner_[s];
+            if (e < 0 || e >= n_expert_ || busy_[s] || !pinned(l, e) ||
+                res_[(size_t) l * n_expert_ + e] != (int32_t) s) return false;
+        }
+    }
+    try {
+        recall_.resize((size_t) n_layers_);
+        for (int l = 0; l < n_layers_; ++l) recall_[(size_t) l].reserve((size_t) ext_n(l));
+        bulk_pending_.reserve(count);
+        ext_prev_.reserve(count);
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+    return true;
+}
+
+bool ExpertTier::commit_extension_remap(const std::function<bool()>& while_closed) {
+    const int64_t n = ext_per_layer_, nb = base_slots();
+    try {
+        ext_prev_.assign(owner_.begin() + nb, owner_.end());
+        for (int l = 0; l < n_layers_; ++l) {
+            recall(l, nb + ext_lo(l), ext_n(l));
+            for (int64_t i = ext_lo(l), end = i + ext_n(l); i < end; ++i)
+                res_[(size_t) l * n_expert_ + ext_prev_[(size_t) i]] = -1;
+        }
+        owner_.resize((size_t) nb);
+        busy_.resize((size_t) nb);
+        ext_per_layer_ = 0;
+        ++backing_epoch_;
+        const bool ok = while_closed();
+        ext_per_layer_ = n;
+        ext_zero_pending_ = true;  // retire the complete extension if restore fails
+        owner_.resize((size_t) slot_total(), -1);
+        busy_.resize((size_t) slot_total(), 0);
+        restore_enqueue(true, &ext_prev_);
+        ext_prev_.clear();
+        return finish_bulk() && ok && !tier_failed_;
+    } catch (...) {
+        tier_failed_ = true;
+        return false;
+    }
+}
+
+void ExpertTier::restore_enqueue(bool ranked_too, const std::vector<int32_t>* previous) {
     if (recall_.empty()) recall_.resize((size_t) n_layers_);
     if (!base_ready()) return;   // cache_ may have been zeroed on stream 0, off copy_stream_
     const int64_t nb = base_slots();
@@ -35,7 +101,7 @@ void ExpertTier::restore_enqueue(bool ranked_too) {
         };
         const auto place = [&](int e) {
             if (!pinned(l, e) || held(e)) return true;
-            if (!bulk_place(l, e, lead_on_ ? core::policy::seed_stamp(top, put) : 0)) return false;
+            if (!bulk_place(l, e, lead_on_ ? core::policy::seed_stamp(top, put) : 0, previous)) return false;
             if (lead_on_) ++put;
             --empty;
             return true;

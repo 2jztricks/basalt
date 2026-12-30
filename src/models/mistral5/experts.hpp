@@ -4,16 +4,61 @@
 
 #include "basalt/core/expert_tier.hpp"
 #include "basalt/models/mistral5/kernels.hpp"
+#include "kernels/moe_ring_plan.hpp"
 
 #include <cuda_runtime.h>
 
+#include <array>
 #include <cstdint>
+#include <vector>
 #include <memory>
 #include <string>
 
 namespace basalt::models::mistral5 {
 
 class Mistral5Model;
+struct PromptRefill;
+
+// Sole owner while the prompt borrows complete layers from a drained decode plan.
+// Both streams drain before return. Each bank ends in a separate read-ahead pad.
+struct PromptLayers {
+    struct Bank {
+        uint8_t* data = nullptr;
+        std::array<const uint8_t*, 512> table{};
+    };
+    static constexpr int count = 3;
+    static constexpr int index(int l) { return l == 1 ? 0 : l == 2 ? 1 : l == 4 ? 2 : -1; }
+    std::array<Bank, count> bank{};
+    bool third = false;
+    // Keep the third bank for prompt transfers only. Publishing a third bank to the
+    // decoder can change both promotions and CPU/GPU arithmetic.
+    bool prompt_only(int layer) const { return layer == 4; }
+    PromptLayers() = default;
+    PromptLayers(const PromptLayers&) = delete;
+    PromptLayers& operator=(const PromptLayers&) = delete;
+    ~PromptLayers() {
+        for (auto& b : bank) if (b.data) cudaFree(b.data);
+    }
+    bool any() const { return bank[0].data || bank[1].data || bank[2].data; }
+    bool holds(int l) const { return index(l) >= 0 && bank[index(l)].data; }
+    const uint8_t* get(int l, int e) const {
+        if (e < 0 || e >= 512 || !holds(l)) return nullptr;
+        return bank[index(l)].table[e];
+    }
+    bool trim(std::string& err) {
+        for (int i = count - 1; i >= 0; --i) {
+            auto& b = bank[i];
+            if (!b.data) continue;
+            if (cudaFree(b.data) != cudaSuccess) {
+                err = "cannot release a saved prompt layer";
+                return false;
+            }
+            b.data = nullptr;
+            break;
+        }
+        return true;
+    }
+};
 
 /// The placement is the tier's: each layer's device table holds the card address of every expert on the card and 0 for
 /// the others. A decode window's grouped kernel computes the pairs whose expert has an address (moe_plan leaves the others
@@ -24,9 +69,8 @@ class Mistral5Model;
 /// experts only the file holds read into the RAM tier (visit), and the pool computes each as it lands.
 ///
 /// The tables follow the placement a window late: a window's choices go through the tier's lookups and promotions once
-/// the next window is launched (issue_copies, on the host while that window runs), the promotions' copies go out behind
-/// the last merge in each group of layers and land before the one after it, so no copy
-/// sits between two windows and a window never reads a slot being written. A prompt settles every copy first
+/// the next window is launched. The tier can read immutable evictions into spare RAM early. Device writes wait
+/// for the last possible reader in that window and land before the following one. A prompt settles every copy first
 /// (prompt_begin).
 class TierExperts {
 public:
@@ -34,13 +78,9 @@ public:
     /// `rows`: mapped host rows [m.window_rows() * n_used][n_latent] the host's pairs land in.
     static std::unique_ptr<TierExperts> make(const Mistral5Model& m, core::ExpertTier& tier, float* rows, bool automatic, std::string& err);
 
-    /// Decode-only copies. Their source tier still accounts for the permanent homes.
-    uint64_t copy_bytes() const;
-    void report_copies(int64_t& slots, uint64_t& bytes) const;
-    int64_t copy_hits() const;
-    void new_request();
+    /// The batch shares one complete-layer copy plan across all its slots.
     void rearm_copies();
-    /// Release temporary decode copies, synchronize, and rebuild device tables without consuming pending window choices.
+    /// Release multi-slot decode copies, synchronize, and rebuild device tables without consuming pending window choices.
     bool release_copies(cudaStream_t stream, std::string& err);
 
     /// The current tables have at least one expert off the main card.
@@ -56,9 +96,8 @@ public:
     int32_t* choices(int l, int rows) const;
 
     /// Before a window: the copies the one before carried land and the tables are written again (on `stream`) when the
-    /// placement moved. A draft with its own unchanged layer can run while the copies finish. The doorbell's
-    /// thread spins from here.
-    bool begin_window(cudaStream_t stream, std::string& err, bool draft = false);
+    /// placement moved. The doorbell's thread spins from here.
+    bool begin_window(cudaStream_t stream, std::string& err);
     /// After begin_window, when a second card can be reached card to card: has its chain for a window of `rows` rows queued
     /// (by a thread of its own, the launches may wait on the card), so the window's second-card pairs skip the host. Rows
     /// beyond PeerDirect::rows(), or no such card, leave the window on the doorbell.
@@ -66,31 +105,59 @@ public:
     /// After layer l's router and latent projection (before the card's own experts): the choices and `x` (the latent rows)
     /// to the second card that holds layer l's experts, when the window runs card to card.
     void peer_send(int l, int rows, const float* x, const int32_t* ids, cudaStream_t stream);
+    /// Temporary copies of the drafter's RAM experts, hidden while staging and released on pressure.
+    bool begin_draft(cudaStream_t stream, std::string& err);
+    /// Settle promotions and stage the changed target rows while the draft runs.
+    bool prepare_target(cudaStream_t stream, std::string& err);
+    void retry_draft();
+    void new_request();
+    uint64_t copy_bytes() const;
+    bool has_draft_copies() const;
+    bool has_saved_draft() const;
+    bool supports_growth_reuse() const;
+    void mark_growth_saved();
+    bool expire_growth_saved(std::string& err);
+    bool plan_refill(PromptRefill& plan, int bank) const;
+    void accept_refill(uint8_t*& device, const PromptRefill& plan);
+    bool drop_saved_draft(std::string& err);
+    bool priority_ready() const;
+    bool prepare_copies(cudaStream_t stream, std::string& err, PromptLayers* held = nullptr);
+    int filling_limit() const;
+    bool advance_prompt(std::string& err);
+    /// Temporary routed hits otherwise counted as RAM by the underlying tier.
+    int64_t routed_hits() const;
+    void report_copies(int64_t& slots, uint64_t& bytes, const PromptLayers* retained) const;
     /// After layer l's router: the rows and choices of the pairs off the card to the host (`x` the experts' latent input
     /// rows). The router has already written the choices into this layer's log.
     void ring(int l, int rows, const float* x, cudaStream_t stream);
+    /// A deferred solo handoff. False leaves both the notification and the on-card plan to the caller.
+    bool try_ring_plan(int l, int rows, const float* x, RingPlan plan, cudaStream_t stream);
     /// A drafter's layer (no log, no CPU pool): only the pairs of the experts a second card holds go through the doorbell,
     /// and merge_peer lays their rows in; the rows of the others off the cards are left as they were (zeroed).
     bool peer() const;
     void ring_peer(int l, int rows, const float* x, const int32_t* ids, cudaStream_t stream);
     void merge_peer(int l, int rows, const int32_t* ids, float* out, cudaStream_t stream);
-    /// After the card's own pairs: the host's rows of layer l into `out` (row r * k + slot); then the event if l ends a group. While
+    /// After the card's own pairs: the host's rows of layer l into `out` (row r * k + slot); then the layer's event. While
     /// it waits on the host, `warm_bytes` at `warm` (the next weights the window reads) come into L2.
-    void merge(int l, int rows, float* out, cudaStream_t stream, const void* warm = nullptr,
-               size_t warm_bytes = 0);
+    /// If latent is provided, read the host's rows directly into the normalized sum instead of overwriting out.
+    void merge(int l, int rows, float* out, cudaStream_t stream, const void* warm, size_t warm_bytes,
+               const float* weights, const float* norm, float eps, float* latent);
     /// Once the window is launched: the window before's choices through the tier's lookups and promotions, then each
     /// layer's queued copies go out behind its group's event or a later merge.
-    void issue_copies();
+    void issue_copies(bool scored = false);
     /// Retire any peer post without publishing choices from an incomplete window.
     void abort_window(const std::string& err, cudaStream_t stream);
     /// At the window's end (before its sync): the choices' log to the host, for the next window's issue_copies.
     void end_window(int rows, cudaStream_t stream);
+    /// In a scored solo window the last external merge event can release the choice log during the output head.
+    void end_window(int rows, cudaStream_t stream, cudaStream_t side);
     /// A session settled at a position: of the last window's rows, the `kept` from `row0` are tokens it kept. Only kept rows are learned (the tier's recency is a function of the accepted tokens, not of the window shapes);
     /// the rows of a window nobody settles are never learned.
     void settle_rows(int row0, int kept);
     /// Before a prompt: every queued copy lands, the tables follow (the prompt reads the places as they are) and the last
     /// window's choices go through the lookups.
-    bool prompt_begin(cudaStream_t stream, std::string& err, bool drain_restore = true);
+    bool prompt_begin(cudaStream_t stream, std::string& err, bool save_draft = false, PromptLayers* keep = nullptr,
+                      bool drain_restore = true);
     /// Park the doorbell thread while asleep (no periodic wakeups) and unpark it on wake.
     void set_parked(bool parked);
     /// Whether the doorbell's thread hit an error: the bell is aborted for good.

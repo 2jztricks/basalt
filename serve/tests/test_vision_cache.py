@@ -673,6 +673,9 @@ class ReadBefore(BothPaths):
             encodes_as(v, encode)
             request, _ = v.encode(blobs(["b", "c", "a", "c", "a"]))
             self.assertEqual(carried(request), [None, b"CCC", None, b"CCC", None])
+            recovered = request._recover_rows()
+            self.assertEqual(recovered[1].blob, b"CCC")
+            self.assertIs(recovered[1].blob, recovered[3].blob)
             original = [row[0] for row in heads(request)]
             self.assertEqual((v.cache, v.pinned), ({}, {}))
             sent.clear()
@@ -834,6 +837,21 @@ class ReadBefore(BothPaths):
             with mock.patch.object(v, "_gather", after_other_reads):
                 self.assertTrue(request.supply("media rows needed 0"))
             self.assertEqual((seen, carried(request), v.pinned), ([b"norm:pic"], [SVE], {}))
+
+    def test_missing_picture_keeps_the_new_video_in_the_request(self):
+        for v in self.each_path():
+            def encv(video, out, words):
+                out.write_bytes(b"vid")
+                return "OK 3 3 2 12 0.3,1.5,2.4"
+            v._encv = mock.Mock(side_effect=encv)
+            v.cache_limit = 0
+            v.encode(blobs(["old"]))[0].read()
+            request, rows = v.encode_media([("video", b"clip", {}), ("image", b"old", None)])
+            self.assertEqual(carried(request), [b"vid", None])
+            self.assertTrue(request.supply("media rows needed 1"))
+            self.assertEqual((carried(request), v._encv.call_count), ([b"vid", SVE], 1))
+            self.assertEqual(request.media[0].rows, rows[0])
+            self.assertEqual(v.pinned, {})
 
     def test_a_video_is_named_whole(self):
         for v in self.each_path():

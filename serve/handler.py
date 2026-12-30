@@ -34,6 +34,7 @@ from serve.handler_raw import RawRoutes, stream_request
 from serve.handler_server import Server, _server, listen_socket, serve_http
 from serve.api.openapi import docs_page, spec as openapi_spec
 from serve.image_ids import owner as image_owner
+from serve.engine.vision_debug import minimum_area
 
 
 # Routes that answer only a POST. A GET on one is a client that probed the address (a connectivity check from an
@@ -297,6 +298,26 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                 return True
             return False
 
+        def _foreign_stream(self) -> bool:
+            """Refuse cross-site SSE reads before opening the stream."""
+            get_all = getattr(self.headers, "get_all", None)
+            raw_sfs = get_all("Sec-Fetch-Site") if get_all is not None else [self.headers.get("Sec-Fetch-Site")]
+            for value in raw_sfs or ():
+                if value and any(part.strip().lower() == "cross-site" for part in value.split(",")):
+                    self._json(403, {"error": {"type": "forbidden", "message": "cross-site stream refused"}})
+                    return True
+            raw_origins = get_all("Origin") if get_all is not None else [self.headers.get("Origin")]
+            for value in raw_origins or ():
+                origin = (value or "").strip()
+                if not origin:
+                    continue
+                if not origin_allowed(origin, self.headers.get("Host"), shared.host_names,
+                                      shared.trusted_origins) and not self._split_page(origin):
+                    self._json(403, {"error": {"type": "forbidden",
+                                               "message": f"cross-origin stream refused for {origin}"}})
+                    return True
+            return False
+
         def _image_access(self):
             """What this request may name as an image, from its own connection."""
             why = "remote-only" if shared.image_sources.remote_only else remote_reason(self.client_address, self.headers)
@@ -541,10 +562,10 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                 if self._authorized():
                     self._logs()
             elif path == "/api/logs/stream":
-                if self._authorized():
+                if self._authorized() and not self._foreign_stream():
                     stream_logs(self, shared.logs)
             elif path == "/api/state/stream":
-                if self._authorized():
+                if self._authorized() and not self._foreign_stream():
                     stream_state(self, self.server.ui_state,
                                  may_edit(self.client_address, self.headers, shared.api_key, shared.host_names))
             elif path in ("/health", "/api/health"):
@@ -809,6 +830,8 @@ def make_handler(target: Service | Router, surface=None, web_port=None, api_scri
                 if path in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
                     self.svc.monitor.begin(path, req)
                 self.svc.request_ctx.path = path
+                self.svc.request_ctx.min_image_area = minimum_area(req) if path in (
+                    "/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens", "/v1/responses") else 0
                 self.svc.request_ctx.model = self.svc.model  # always the served name, never the requested one
                 self.svc.request_ctx.arrived = time.time()   # arrival timestamp for end-to-end / TTFT histograms
                 with document_sources(self._image_access()):   # a document by URL or path follows the image rules

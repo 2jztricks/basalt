@@ -28,6 +28,8 @@ def _err():
 
 
 def _schemas() -> dict:
+    effort = ("The model's effort tiers are listed highest first in `reasoning.supported_efforts` at `/v1/models`. "
+              "Depending on the model, `none` or `minimal` may still produce reasoning tokens.")
     text_part = {"type": "object", "properties": {"type": {"type": "string"}, "text": {"type": "string"}},
                  "required": ["type"]}
     image_part = {"type": "object", "properties": {"type": {"type": "string"},
@@ -36,18 +38,35 @@ def _schemas() -> dict:
                                                                                "url": {"type": "string"},
                                                                                "detail": {"type": "string"}}}]}},
                   "required": ["type", "image_url"]}
+    min_area = {"type": "integer", "minimum": 1, "maximum": 100,
+                "description": "Minimum percentage of each input image's pixel count required on the encoder canvas. "
+                               "A UUID crop uses the cropped size. Unknown or insufficient areas stop generation."}
     image_uuid = {"type": "string", "minLength": 1, "maxLength": 1024,
                   "description": "an image identifier in this caller's image cache; a retained UUID names its original pixels"}
     image_url = {"oneOf": [{"type": "string", "minLength": 1},
                           {"type": "object", "properties": {"url": {"type": "string", "minLength": 1},
                                                            "detail": {"type": "string"}}, "required": ["url"]}]}
+    image_region = {"type": "array", "minItems": 4, "maxItems": 4,
+                    "items": {"type": "integer", "minimum": 0},
+                    "description": "Pixel edges [left, top, right, bottom] in the decoded image. JPEG uses oriented "
+                                   "pixels and PNG uses stored rows. Right and bottom are exclusive. "
+                                   "Crops of 16-bit RGB PNGs with a transparent colour key are unsupported. "
+                                   "The UUID retains the whole image."}
     image_types = ["image_url", "input_image", "image"]
     uuid_images = [_ref(name) for name in ("ImageUploadPart", "ImageReferencePart",
                                          "MessagesImageUploadPart", "MessagesImageReferencePart")]
     without_uuid_images = {"not": {"anyOf": [
+        {"properties": {"type": {"enum": image_types}}, "required": ["type", "uuid_crop"]},
         {"properties": {"type": {"enum": image_types}}, "required": ["type", "uuid"]},
         {"properties": {"type": {"enum": ["image_url", "input_image"]}, "image_url": {"type": "null"}},
          "required": ["type", "image_url"]}]}}
+    # A namespace member or a flat Chat tool can omit the type. Top-level Responses tools must name it.
+    flat_tool = {"type": "object", "properties": {
+        "type": {"type": "string", "enum": ["function", "custom"]},
+        "name": {"type": "string", "minLength": 1}, "description": {"type": "string"},
+        "parameters": {"type": "object"}, "strict": {"type": "boolean"},
+        "format": {"type": "object"}}, "required": ["name"]}
+    response_tools = {"type": "array", "items": _ref("ResponsesTool")}
     return {
         "Error": {"type": "object", "properties": {"error": {"type": "object", "properties": {
             "message": {"type": "string"}, "type": {"type": "string"}, "param": {"type": ["string", "null"]},
@@ -63,16 +82,19 @@ def _schemas() -> dict:
                                                                        "reasoning_wrap_up": _WRAP_UP}}}},
         "TextPart": text_part,
         "ImagePart": image_part,
-        "ImageUploadPart": {"type": "object", "properties": {
+        "ImageUploadPart": {"type": "object",
+            "dependentRequired": {"uuid_crop": ["uuid"]}, "properties": {"uuid_crop": image_region,
             "type": {"enum": ["image_url", "input_image"]}, "image_url": image_url, "uuid": image_uuid},
             "required": ["type", "image_url"],
             "examples": [{"type": "image_url", "uuid": "frame-1",
                           "image_url": {"url": "https://example.com/frame.png"}}]},
-        "ImageReferencePart": {"type": "object", "properties": {
+        "ImageReferencePart": {"type": "object",
+            "dependentRequired": {"uuid_crop": ["uuid"]}, "properties": {"uuid_crop": image_region,
             "type": {"enum": ["image_url", "input_image"]}, "image_url": {"type": "null"}, "uuid": image_uuid},
             "required": ["type", "image_url", "uuid"],
             "examples": [{"type": "image_url", "uuid": "frame-1", "image_url": None}]},
-        "MessagesImageUploadPart": {"type": "object", "properties": {
+        "MessagesImageUploadPart": {"type": "object",
+            "dependentRequired": {"uuid_crop": ["uuid"]}, "properties": {"uuid_crop": image_region,
             "type": {"const": "image"}, "uuid": image_uuid, "source": {"oneOf": [
                 {"type": "object", "properties": {"type": {"const": "base64"}, "data": {"type": "string"},
                                                   "media_type": {"type": "string"}}, "required": ["type", "data"]},
@@ -81,7 +103,8 @@ def _schemas() -> dict:
             "required": ["type", "source"],
             "examples": [{"type": "image", "uuid": "frame-1",
                           "source": {"type": "url", "url": "https://example.com/frame.png"}}]},
-        "MessagesImageReferencePart": {"type": "object", "properties": {
+        "MessagesImageReferencePart": {"type": "object",
+            "dependentRequired": {"uuid_crop": ["uuid"]}, "properties": {"uuid_crop": image_region,
             "type": {"const": "image"}, "uuid": image_uuid, "source": {"type": "null"}},
             "required": ["type", "uuid"], "examples": [{"type": "image", "uuid": "frame-1"}]},
         # anyOf, not oneOf: a text part matches the text variant and the permissive object alike, and oneOf would
@@ -103,11 +126,15 @@ def _schemas() -> dict:
             "name": {"type": "string"}, "tool_call_id": {"type": "string"},
             "tool_calls": {"type": "array", "items": {"type": "object"}},
             "reasoning_content": {"type": "string"}, "reasoning": {"type": "string"}}, "required": ["role"]},
-        "Tool": {"type": "object", "properties": {
-            "type": {"type": "string", "enum": ["function", "custom"]},
-            "name": {"type": "string"}, "description": {"type": "string"},
-            "parameters": {"type": "object"}, "strict": {"type": "boolean"},
-            "format": {"type": "object"}}, "required": ["type", "name"]},
+        "Tool": {**flat_tool, "required": ["type", "name"]},
+        "ToolNamespace": {"type": "object", "required": ["type", "name"], "properties": {
+            "type": {"const": "namespace"}, "name": {"type": "string", "minLength": 1},
+            "description": {"type": ["string", "null"]}, "tools": {"type": "array", "items": flat_tool}}},
+        "ResponsesTool": {"oneOf": [
+            _ref("Tool"), _ref("ToolNamespace"),
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "tool_search"}, "execution": {"const": "client"}, "name": {"const": "tool_search"},
+                "description": {"type": "string"}, "parameters": {"type": "object"}}}]},
         # Chat Completions names a function tool's shape inside "function"; Responses and the custom tools name
         # it on the tool itself
         "ChatTool": {"anyOf": [
@@ -118,12 +145,7 @@ def _schemas() -> dict:
                     "parameters": {"type": "object"}, "strict": {"type": "boolean"}},
                     "required": ["name"]}},
                 "required": ["type", "function"]},
-            {"type": "object", "properties": {
-                "type": {"type": "string", "enum": ["function", "custom"]},
-                "name": {"type": "string"}, "description": {"type": "string"},
-                "parameters": {"type": "object"}, "strict": {"type": "boolean"},
-                "format": {"type": "object"}},
-                "required": ["name"]}],
+            flat_tool],
             "additionalProperties": True},
         "CompletionRequest": {"type": "object", "properties": {
             "model": {"type": "string"},
@@ -132,16 +154,16 @@ def _schemas() -> dict:
                        "description": "the raw prompt the model continues: a string, or a list of exactly one"},
             "suffix": {"type": "string", "description": "the text the model reads after the prompt"},
             "echo": {"type": "boolean"},
-            "stream": {"type": "boolean"},
-            "stream_options": {"type": "object"},
+            "stream": {"type": "boolean", "description": "The last chunk carries `usage` and the finish reason before `[DONE]`."},
             "max_tokens": {"type": "integer"}, "max_completion_tokens": {"type": "integer"},
             "stop": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
             "temperature": {"type": "number"}, "top_p": {"type": "number"}, "top_k": {"type": "integer"},
             "min_p": {"type": "number"}, "seed": {"type": "integer"},
             "presence_penalty": {"type": "number"}, "frequency_penalty": {"type": "number"},
             "repetition_penalty": {"type": "number"}, "penalty_last_n": {"type": "integer"},
-            "logprobs": {"type": "boolean"}, "top_logprobs": {"type": "integer", "maximum": 20},
             "grammar": {"type": "string"}, "grammar_schema": {"type": "object"}},
+            "description": "Raw completions ignore `logprobs`, `top_logprobs` and `stream_options`. "
+                           "Use `/v1/chat/completions` for these options.",
             "required": ["prompt"], "additionalProperties": True},
         # /v1/completions/stream's first body line: what /v1/completions takes, less the prompt - the input
         # arrives as the lines after it. The raw samplers /v1/completions takes are taken as well.
@@ -157,10 +179,14 @@ def _schemas() -> dict:
             "grammar": {"type": "string"}, "grammar_schema": {"type": "object"}},
             "additionalProperties": True},
         "ChatRequest": {"type": "object", "properties": {
+            "min_image_area_percent": min_area,
             "model": {"type": "string", "description": "the loaded model's alias; one model loaded: any name"},
             "messages": {"type": "array", "items": _ref("ChatMessage")},
             "stream": {"type": "boolean", "description": "the reply as server-sent events: one `chat.completion.chunk` per step, a final `usage` chunk under `stream_options`"},
             "stream_options": {"type": "object", "properties": {"include_usage": {"type": "boolean"}}},
+            "timings_per_token": {"type": "boolean", "default": False,
+                                  "description": "Include live timings in streamed Chat Completions. The rate starts "
+                                                 "after the first token interval. The finish chunk keeps the engine totals."},
             "temperature": {"type": "number"}, "top_p": {"type": "number"}, "top_k": {"type": "integer"},
             "min_p": {"type": "number"}, "seed": {"type": "integer"},
             "max_tokens": {"type": "integer"}, "max_completion_tokens": {"type": "integer"},
@@ -176,7 +202,7 @@ def _schemas() -> dict:
                 "type": {"type": "string", "enum": ["text", "json_object", "json_schema"]},
                 "json_schema": {"type": "object"}},
                 "description": "`json_object` and `json_schema` are held to their schema by the engine's grammar"},
-            "reasoning_effort": {"type": "string", "description": "the model's effort tiers, highest first in `/v1/models`' `reasoning.supported_efforts`; `none` or `minimal` leaves thinking off"},
+            "reasoning_effort": {"type": "string", "description": effort},
             "reasoning_budget_tokens": {"type": "integer", "description": "Thinking token limit. Omit to use the server settings. An explicit value of zero or less removes the thinking limit and opts out of the answer reserve."},
             "thinking": {"type": "boolean", "description": "Basalt's own: the thinking switch a request names"},
             "thinking_temperature": {"type": "number", "description": "Basalt's own: the thinking block's sampling"},
@@ -212,8 +238,21 @@ def _schemas() -> dict:
                                                                     {"type": "array", "items": _ref("ResponsesContentPart")}]}}},
             {"type": "object", "required": ["type"], "properties": {"type": {"const": "reasoning"}, "summary": {"type": "array"},
                                               "content": {"type": "array"}}},
-            {"type": "object", "required": ["type"], "properties": {"type": {"const": "function_call"}, "call_id": {"type": "string"},
-                                              "name": {"type": "string"}, "arguments": {"type": "string"}}},
+            {"type": "object", "required": ["type", "name"], "properties": {
+                "type": {"const": "function_call"}, "call_id": {"type": "string"}, "name": {"type": "string", "minLength": 1},
+                "namespace": {"type": ["string", "null"]}, "arguments": {"type": ["string", "object"]}}},
+            {"type": "object", "required": ["type", "name"], "properties": {
+                "type": {"const": "custom_tool_call"}, "call_id": {"type": "string"}, "name": {"type": "string", "minLength": 1},
+                "namespace": {"type": ["string", "null"]}, "input": {"type": "string"}}},
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "tool_search_call"}, "call_id": {"type": "string"}, "execution": {"const": "client"},
+                "arguments": {"type": ["object", "string"]}}},
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "tool_search_output"}, "call_id": {"type": "string"}, "execution": {"const": "client"},
+                "tools": {"oneOf": [{"type": "string"},
+                                    {"type": "array", "items": {"oneOf": [flat_tool, _ref("ToolNamespace")]}}]}}},
+            {"type": "object", "required": ["type", "tools"], "properties": {
+                "type": {"const": "additional_tools"}, "tools": response_tools}},
             {"type": "object", "required": ["type"], "properties": {
                 "type": {"enum": ["function_call_output", "custom_tool_call_output"]}, "call_id": {"type": "string"},
                 "output": {"description": "Tool output may include input_image parts with UUIDs.",
@@ -221,16 +260,17 @@ def _schemas() -> dict:
                                      {"type": "array", "items": {"anyOf": [
                                          {"type": "string"}, _ref("ResponsesContentPart")]}}]}}}]},
         "ResponsesRequest": {"type": "object", "properties": {
+            "min_image_area_percent": min_area,
             "model": {"type": "string"},
             "input": {"oneOf": [{"type": "string"}, {"type": "array", "items": _ref("ResponsesInputItem")}]},
             "instructions": {"oneOf": [{"type": "string"},
                                        {"type": "array", "items": _ref("ResponsesContentPart")}]},
             "stream": {"type": "boolean", "description": "the reply as server-sent events of typed `response.*` events; a reasoning item's thinking rides one channel: `reasoning_summary_text` when `reasoning.summary` asks for a summary, else `reasoning_text`"},
             "stream_options": {"type": "object"},
-            "tools": {"type": "array", "items": _ref("Tool")},
+            "tools": response_tools,
             "tool_choice": {"description": "as on Chat Completions"},
             "reasoning": {"type": "object", "properties": {
-                "effort": {"description": "the model's effort tiers; `none` leaves thinking off"},
+                "effort": {"description": effort},
                 "summary": {"type": ["string", "null"], "enum": ["auto", "concise", "detailed", "none", None], "description": "`auto`, `concise` or `detailed` sends the thinking only on the summary channel (the item's `summary`, the `response.reasoning_summary_*` events), the raw thinking whatever the level; omitted, `null` or `none` sends it only as `reasoning_text` (the item's `content`, the `response.reasoning_text.*` events)"}}},
             "text": {"type": "object", "properties": {"format": {"type": "object"}}},
             "max_output_tokens": {"type": "integer"},
@@ -245,7 +285,7 @@ def _schemas() -> dict:
             "required": ["input"], "additionalProperties": True},
         "ResponseObject": {"type": "object", "properties": {
             "id": {"type": "string"}, "object": {"const": "response"}, "created_at": {"type": "integer"},
-            "status": {"type": "string", "enum": ["completed", "failed", "in_progress"]},
+            "status": {"type": "string", "enum": ["completed", "failed", "in_progress", "incomplete"]},
             "error": {"type": ["object", "null"]}, "incomplete_details": {"type": ["object", "null"]},
             "model": {"type": "string"}, "output": {"type": "array", "items": {"type": "object"}},
             "usage": _ref("Usage"), "store": {"type": "boolean"}}},
@@ -260,6 +300,7 @@ def _schemas() -> dict:
         "MessagesInputBlock": {"anyOf": [
             {"allOf": [_ref("MessagesBlock"), without_uuid_images]}, *uuid_images]},
         "MessagesRequest": {"type": "object", "properties": {
+            "min_image_area_percent": min_area,
             "model": {"type": "string"},
             "messages": {"type": "array", "items": {"type": "object", "properties": {
                 "role": {"type": "string", "enum": ["user", "assistant"]},
@@ -276,6 +317,7 @@ def _schemas() -> dict:
             "stop_sequences": {"type": "array", "items": {"type": "string"}}},
             "required": ["model", "messages", "max_tokens"], "additionalProperties": True},
         "CountTokensRequest": {"type": "object", "properties": {
+            "min_image_area_percent": min_area,
             "model": {"type": "string"},
             "messages": {"type": "array", "items": {"type": "object", "properties": {
                 "role": {"type": "string", "enum": ["user", "assistant"]},

@@ -271,8 +271,9 @@ target_link_libraries(tiers PUBLIC core kernels kernels_cpu ${_gpu_runtime_targe
 add_library(expert_tier STATIC src/core/expert_tier.cpp src/core/expert_tier_direct.cpp src/core/expert_tier_ext.cpp src/core/expert_tier_fetch.cpp
   src/core/expert_tier_lend.cpp src/core/expert_tier_lookup.cpp src/core/expert_tier_peer.cpp
   src/core/expert_tier_places.cpp src/core/expert_tier_plan.cpp src/core/expert_tier_promo_stage.cpp
-  src/core/expert_tier_ram.cpp src/core/expert_tier_restore.cpp src/core/expert_tier_share.cpp
-  src/core/expert_tier_shared_ram.cpp src/core/expert_tier_split.cpp src/core/ram_classes.cpp
+  src/core/expert_tier_ram.cpp src/core/expert_tier_restore.cpp src/core/expert_tier_sectors.cpp
+  src/core/expert_tier_share.cpp src/core/expert_tier_shared_ram.cpp src/core/expert_tier_split.cpp
+  src/core/ram_classes.cpp
   src/core/tier_reports.cpp)
 target_include_directories(expert_tier PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${_gpu_include_directories})
 target_link_libraries(expert_tier PUBLIC model tiers peer_share mmq core kernels kernels_cpu platform ${_gpu_runtime_target})
@@ -280,6 +281,10 @@ if(BASALT_MODEL_QWEN4EXP)
 include(src/models/qwen4exp/qwen4exp.cmake)
 endif()
 if(BUILD_TESTING)
+  add_executable(expert_cache_zero_order_test tests/core/expert_cache_zero_order_test.cpp)
+  target_link_libraries(expert_cache_zero_order_test PRIVATE tiers)
+  basalt_gpu_test(NAME expert_cache_zero_order_test COMMAND expert_cache_zero_order_test)
+  set_tests_properties(expert_cache_zero_order_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   if(BASALT_MODEL_QWEN4EXP)
   add_executable(file_expert_source_test tests/core/file_expert_source_test.cpp)
   target_link_libraries(file_expert_source_test PRIVATE model_qwen4exp_engine)
@@ -370,6 +375,10 @@ if(BUILD_TESTING)
     tests/core/resident_pack_room_test.cpp)
   target_link_libraries(core_header_tests PRIVATE core_host)
   basalt_cpu_test(NAME core_header_tests COMMAND core_header_tests)
+  # Isolate allocation fault injection from the other cache tests.
+  add_executable(conversation_allocation_test tests/core/conversation_allocation_test.cpp)
+  target_link_libraries(conversation_allocation_test PRIVATE core_host)
+  basalt_cpu_test(NAME conversation_allocation_test COMMAND conversation_allocation_test)
   add_executable(conversation_memory_test tests/core/conversation_memory_test.cpp)
   target_link_libraries(conversation_memory_test PRIVATE core_host)
   basalt_cpu_test(NAME conversation_memory_test COMMAND conversation_memory_test)
@@ -436,10 +445,6 @@ if(BUILD_TESTING)
   target_link_libraries(expert_cache_per_layer_test PRIVATE model_qwen4exp_engine)
   basalt_gpu_test(NAME expert_cache_per_layer_test COMMAND expert_cache_per_layer_test)
   set_tests_properties(expert_cache_per_layer_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
-  add_executable(expert_cache_zero_order_test tests/core/expert_cache_zero_order_test.cpp)
-  target_link_libraries(expert_cache_zero_order_test PRIVATE model_qwen4exp_engine)
-  basalt_gpu_test(NAME expert_cache_zero_order_test COMMAND expert_cache_zero_order_test)
-  set_tests_properties(expert_cache_zero_order_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
   # a refill of many slots from the mapped file, its pages in memory or not
   add_executable(expert_cache_refill_test tests/core/expert_cache_refill_test.cpp)
   target_link_libraries(expert_cache_refill_test PRIVATE model_qwen4exp_engine)

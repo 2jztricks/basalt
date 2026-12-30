@@ -643,6 +643,20 @@ class ToolMarkupHoldLogprobs(unittest.TestCase):
                 raw = bytes(b for e in choice["logprobs"]["content"] for b in e["bytes"])
                 self.assertEqual(raw, text.encode())
 
+    def test_retry_keeps_split_utf8_logprobs_only_with_the_original_text(self):
+        dead = "<tool_call>\nnot-a-call-京都\n</tool_call>"
+
+        prefix = "<tool_call>\nprose\n"
+        for retry in ("", "ok"):
+            with self.subTest(retry=retry):
+                out, prompts = self._run_service([prefix + dead, retry])
+                self.assertEqual(len(prompts), 2)
+                choice = out["choices"][0]
+                text = prefix + (retry or dead)
+                self.assertEqual(choice["message"]["content"], text)
+                raw = bytes(b for e in choice["logprobs"]["content"] for b in e["bytes"])
+                self.assertEqual(raw, text.encode())
+
     def test_dead_markup_retry_drops_dead_tokens_and_keeps_prose_logprobs(self):
         call = "<tool_call>\n<function=ping>\n</function>\n</tool_call>"
         # Pure dead markup (dead[0] == 0): dropped markup tokens must not leak into retry reply logprobs.

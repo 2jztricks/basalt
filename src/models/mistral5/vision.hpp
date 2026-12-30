@@ -38,14 +38,8 @@ ImagePlan plan_image(int w, int h, int image_size);
 /// 0-255 values, then (v / 255 - mean) / std with the CLIP statistics.
 void preprocess(const vision::Image& src, const ImagePlan& p, std::vector<float>& planar);
 
-/// A decoded picture and its cells, prepared before the borrow sizes the encoder's device region.
-struct Picture {
-    vision::Image img;
-    ImagePlan plan;
-};
-
-/// --vision: the encoder's BF16 weights staged in page-locked RAM once; an encode streams them through the card a layer at
-/// a time and takes its work buffers for the picture, then gives them back.
+/// Keep pinned projections in BF16. Convert streamed weights only for large picture grids.
+/// Each encode borrows device storage for its picture and releases it afterwards.
 class ImageEncoder {
 public:
     ImageEncoder();
@@ -54,58 +48,73 @@ public:
     ImageEncoder& operator=(const ImageEncoder&) = delete;
 
     /// Stages the pack's v.* tensors (read from `fd`).
-    bool stage(const Pack& pack, int fd, std::string& err, uint64_t ram_reserve = 0,
-               const platform::HostMemory* hm_override = nullptr);
+    bool stage(const Pack& pack, int fd, bool stream, std::string& err, uint64_t ram_reserve = 0);
+    void allow_file_cache(bool enabled);
     bool staged() const { return impl_ != nullptr; }
+    /// Full model-file layout for explicit streaming, otherwise the pinned weight storage.
     uint64_t weights_bytes() const;
-    /// Full pinned size (all layers) and minimum 2-layer streaming ring size.
-    static uint64_t staged_bytes_full(const Geometry& g) {
-        auto align256 = [](uint64_t n) { return (n + 255) & ~uint64_t{255}; };
-        const uint64_t W = (uint64_t) g.v_width, F = (uint64_t) g.v_ff, E = (uint64_t) g.n_embd,
-                       pp = 3ull * g.v_patch * g.v_patch;
-        const uint64_t globals = align256(W * pp * 2 * 2) + align256(W * 4) + align256(W * 4) +
-                                 align256(W * W * 4 * 2) + align256(E * W * 2) + align256(E * E * 2);
-        const uint64_t layer = align256(3 * W * W * 2) + align256(W * W * 2) + align256(2 * F * W * 2) +
-                               align256(W * F * 2) + align256(W * 4) + align256(W * 4);
-        return globals + (uint64_t) g.v_layers * layer;
-    }
-    static uint64_t staged_bytes_ring(const Geometry& g) {
-        auto align256 = [](uint64_t n) { return (n + 255) & ~uint64_t{255}; };
-        const uint64_t W = (uint64_t) g.v_width, F = (uint64_t) g.v_ff, E = (uint64_t) g.n_embd,
-                       pp = 3ull * g.v_patch * g.v_patch;
-        const uint64_t globals = align256(W * pp * 2 * 2) + align256(W * 4) + align256(W * 4) +
-                                 align256(W * W * 4 * 2) + align256(E * W * 2) + align256(E * E * 2);
-        const uint64_t layer = align256(3 * W * W * 2) + align256(W * W * 2) + align256(2 * F * W * 2) +
-                               align256(W * F * 2) + align256(W * 4) + align256(W * 4);
-        const uint64_t buffers = g.v_layers > 0 ? std::min<uint64_t>(2, (uint64_t) g.v_layers) * layer : 0;
-        return globals + buffers;
-    }
+    /// Default vision keeps either the entire encoder or its globals and a pair of upload banks.
+    /// Explicit layer streaming uses transient buffers instead.
+    static uint64_t staged_bytes_full(const Geometry& g) { return pin_size(g, g.v_layers); }
+    static uint64_t staged_bytes_ring(const Geometry& g) { return pin_size(g, std::min(2, g.v_layers)); }
     /// Whether host memory (including leaf/cgroup cap and `ram_reserve` via `platform::ram_usable`) allows pinning all layers.
     static bool can_pin_all(const Geometry& g, const platform::HostMemory& hm, uint64_t ram_reserve) {
         if (g.v_layers <= 2) return false;
         const uint64_t full = staged_bytes_full(g);
         constexpr uint64_t kPinHeadroom = 4ull << 30;
         const uint64_t usable = platform::ram_usable(hm, ram_reserve, /*page_locked=*/true);
-        return usable >= full + kPinHeadroom;
+        return full && usable >= full && usable - full >= kPinHeadroom;
     }
     /// The page-locked bytes `stage` plans for this geometry and host memory state.
     static uint64_t staged_bytes(const Geometry& g);
     static uint64_t staged_bytes(const Geometry& g, const platform::HostMemory& hm, uint64_t ram_reserve) {
         return can_pin_all(g, hm, ram_reserve) ? staged_bytes_full(g) : staged_bytes_ring(g);
     }
-    /// The device bytes an encode of a `cols x rows` cell picture takes (0 x 0: the largest picture of `g`).
-    static uint64_t region_bytes(const Geometry& g, int cols = 0, int rows = 0);
+    /// The device bytes an encode of the largest picture takes.
+    uint64_t region_bytes() const;
 
-    /// Decodes a picture file, lays a transparent one over white and plans its cells.
-    bool prepare(const uint8_t* data, size_t bytes, Picture& pic, std::string& err);
-    /// A prepared picture's prompt block rows [block_rows][text width]: the [IMG] rows the encoder's, the [IMG_BREAK]
-    /// and [IMG_END] rows `brk` and `end` (those tokens' embeddings).
-    bool encode(const Picture& pic, const float* brk, const float* end, std::vector<float>& rows, int& n_rows, int& w, int& h,
-                std::string& err);
+    /// Prepare the exact grid before borrowing GPU memory.
+    struct PreparedImage {
+        ImagePlan plan;
+        std::vector<float> planar;
+        bool reuse = false;   // preallocate enough space to return a grouped result in the same vector
+    };
+    bool prepare(const uint8_t* data, size_t bytes, PreparedImage& pic, std::string& err) const;
+    // A valid file can be deferred without materializing its planar buffer.
+    enum class Preparation { Ready, Deferred, Invalid };
+    Preparation prepare_bounded(const uint8_t* data, size_t bytes, PreparedImage& pic, int64_t available,
+                                std::string& err) const;
+    uint64_t region_bytes(const ImagePlan& p) const;
+
+    /// Streamed groups reuse each prepared picture's pixels for its own output, in input order.
+    static constexpr int group_limit() { return kMaxGroup; }
+    int group_cells() const;
+    uint64_t group_room(const PreparedImage* pics, int count) const;
+    bool encode_group(PreparedImage* pics, int count, const float* brk, const float* end, std::string& err);
+
+    /// A picture file's prompt block rows [block_rows][text width]: the [IMG] rows the encoder's, the [IMG_BREAK] and
+    /// [IMG_END] rows `brk` and `end` (those tokens' embeddings).
+    bool encode(const PreparedImage& pic, const float* brk, const float* end, std::vector<float>& rows, int& n_rows,
+                int& w, int& h, std::string& err);
     /// The encoder's rows of a planar picture at a plan's size ([rows * cols][text width], cells in raster order).
     bool run(const std::vector<float>& planar, const ImagePlan& p, std::vector<float>& rows, std::string& err);
 
 private:
+    static uint64_t pin_size(const Geometry& g, int layers) {
+        auto align256 = [](uint64_t n) { return (n + 255) & ~uint64_t{255}; };
+        const uint64_t W = (uint64_t) g.v_width, F = (uint64_t) g.v_ff, E = (uint64_t) g.n_embd,
+                       pp = 3ull * g.v_patch * g.v_patch;
+        const uint64_t globals = align256(W * pp * 2 * 2) + align256(W * 4) + align256(W * 4) +
+                                 align256(W * W * 4 * 2) + align256(E * W * 2) + align256(E * E * 2);
+        const uint64_t layer = align256(3 * W * W * 2) + align256(W * W * 2) + align256(2 * F * W * 2) +
+                               align256(W * F * 2) + align256(W * 4) + align256(W * 4);
+        if (layers < 1 || !layer || (uint64_t) layers > (UINT64_MAX - globals) / layer) return 0;
+        return globals + (uint64_t) layers * layer;
+    }
+    static constexpr int kMaxGroup = 8;
+    struct Picture;
+    bool run_group(Picture* pics, int count, std::string& err);
+    bool run_ordered(Picture* pics, int count, int first_tiled, std::string& err);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

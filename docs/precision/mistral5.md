@@ -20,11 +20,26 @@ the release's own bits. The method is the [quality suite](quality-suite.md); the
 
 Nothing is rounded twice: every MXFP8 tensor comes from the BF16 checkpoint in one step, and a pack holds one copy of each tensor.
 
-- **Decode:** the MXFP8 projections and the routed experts on the card read 8-bit activations (q8_1: int8 codes with one
-  scale per 32 values), quantized from the FP32 rows once a product. CPU experts use 8-bit inputs for the up projection.
+- **Decode:** the MXFP8 projections and the routed experts on the card read 8-bit activations,
+  normally signed q8_1 codes with one scale per 32 values. Each product quantizes its FP32 input once. CPU experts use 8-bit inputs for the up projection.
   With all experts backed by RAM on one card (including mixed-home single-GPU tiers where GPU homes and RAM together
   hold the layer with no file tier) and AVX2 + FMA or AVX-512 available, the column-major sparse `W_down` kernel
   reads the FP32 squared-ReLU hidden rows directly and skips zero columns. The dense CPU path rounds those rows to Q8_0.
+  The AVX-512 MXFP4 sector path for a 768 by 4,096 expert with the ReLU cap of 16
+  builds an unsigned plan directly from the nonnegative squared activations. That includes CPU work
+  in routed prompt reads. Each block of 32 values uses an FP32 scale of peak / 255.
+  Codes round to nearest even after multiplication by 255 / peak. A zero block contributes nothing.
+  For peaks below 255 × 2⁻²³, use 127 levels above zero and round the scale to FP16 to preserve
+  tiny-block behavior. Values outside the finite interval [0, 256] take the original CPU path.
+  This changes the intermediate rounding. It keeps the packed weights and signed Q8_0 format intact.
+  On the GPU a complete fused ReLU² sector call uses the same unsigned rule. It writes one
+  FP32 scale and 32 unsigned bytes in the existing 36-byte scratch block. The down kernel multiplies
+  the signed doubled MXFP4 weights by those unsigned codes. Calls that split the two phases or use
+  the unfused path keep signed q8_1 on both sides. The tiny-block rule above uses nearest even
+  for codes. A tie can differ from the signed GPU conversion. The prompt MXFP8 kernels and KV formats are unchanged.
+  For the Nano sector checks, run the CPU test `mxfp4_cpu_rows_test` and the GPU test
+  `native_expert_sector_u8` with CTest. The latter uses synthetic weights and checks
+  both the stored activations and the full expert against double precision.
   A second card quantizes an expert's input with the main card's own instruction sequence, so an expert gives the same rows on
   either card. A greedy reply can depend on expert placement because the CPU and GPU products round differently.
   This also applies when automatic placement moves work to temporary GPU copies during a reply.
@@ -62,10 +77,21 @@ Nothing is rounded twice: every MXFP8 tensor comes from the BF16 checkpoint in o
   a fixed order per row, so a row's bits do not depend on the rows beside it. Greedy output is the same with drafting on or off
   and at any window width when the experts sit in the same places. A start with `--spec 0` loads no drafter, so its expert cache
   holds a different number of experts per layer than a drafting start, and the card and the CPU can round an expert differently.
-- **Vision:** the encoder runs its BF16 weights with BF16 activations and FP32 accumulation. Against a float32 reference of the
-  same tower on the CPU, the rows' cosine averages 0.993 to 0.9999 over a picture (relative L2 error 0.01 to 0.13, growing with
-  the number of patches); the same tower run in BF16 in torch lands about twice as far from the float32 rows as the engine does.
-  Single rows of small norm sit lower than the mean. The answers to pictures are in [vision](../models/mistral5.md#vision).
+- The **vision encoder** keeps the original BF16 weights and activations for pinned encoding and for streamed
+  pictures with fewer than 1,088 fitted cells (4,352 patches). Each 28-pixel cell contains four patches.
+  The encoder selects precision for each picture separately and returns results in input order.
+- For streamed pictures with at least 1,088 fitted cells, the encoder converts projection weights to FP16 on each
+  refill. While the GPU receives a layer, the CPU finds its peak magnitude in the same unchanged host buffer.
+  Each layer has a power-of-two scale. The merger and adapter share a separate scale.
+  In a mixed group, each layer serves all BF16 pictures first. The compute stream then converts its projection
+  weights in place for the FP16 pictures. The merger and adapter follow the same order. A group of only large
+  pictures instead converts layers on the upload stream and the merger and adapter on the CPU.
+  The products accumulate in FP32 and restore the scale before adding the residual. Dividing the SwiGLU product by 16
+  before FP16 storage and restoring that factor in the down projection gives large activations more range.
+  Patch embeddings and residuals stay in FP32. Attention uses FP16 queries, keys, values and tile probabilities,
+  with FP32 scores, softmax sums and output accumulation. These changes can affect answers to pictures.
+  [Image parity](../../tools/mistral5_vision_parity.py) compares each picture with the FP32 CPU reference.
+  Its default limits are a mean row cosine of at least 0.995 and relative L2 error at most 0.10.
 
 ## Quality against the reference
 
@@ -103,6 +129,42 @@ percentage points), PPL ratio 1.00534 ± 0.000208 against 1.00543 ± 0.000202. K
 paired error bar. This scoring covers the changed-output path on unfrozen high-residency peer placement; single card, tensor
 mode, `--diag-tier-frozen` and low-residency peer placements keep the 320-row cutoff and the existing row path, so their
 output does not change.
+
+## Nano 0.12.0.3 on one RTX 5090
+
+The Zen 5 fork used the same [Heretic MXFP4 pack](../mistral5-nano-5090/weights.md) for both versions, on one RTX 5090 at 600 W with INT8 KV, automatic expert placement and no prompt cache. This pack differs from the Nano Preview model that produced the BF16 reference. The changes between these two versions are much smaller than their distance from that reference.
+
+| Engine | Mean KL divergence | Top-1 agreement (%) | Perplexity ratio to BF16 |
+| --- | ---: | ---: | ---: |
+| 0.12.0.2 | 0.0306308 ± 0.0015136 | 94.46177 ± 0.16422 | 1.0326915 ± 0.0017576 |
+| 0.12.0.3 | 0.0306391 ± 0.0015132 | 94.46360 ± 0.16407 | 1.0327429 ± 0.0017575 |
+
+Values show the estimate ± one bootstrap standard error. We averaged two executions of each build over the same 491,059 scored assistant positions. We resampled the 417 conversations as paired groups, keeping both executions together, with 2,000 NumPy draws and seed 0. We computed each perplexity ratio from the mean difference in negative log likelihood.
+
+For 0.12.0.3 minus 0.12.0.2, the paired KL change was 0.00000834 ± 0.00001402 and the change in top-1 agreement was 0.00183 ± 0.00613 percentage points. Both pooled changes met the one-standard-error limits. The [release report](../mistral5-nano-5090/0.12.0.3.md#quality-and-verification) includes all four comparisons, two rejected builds, a second bootstrap calculation and the fixed-placement check. Automatic placement can change the generated text.
+
+## Single GPU in the R6 Christmas fork
+
+We ran two profiled native builds on [one RTX 5090 at 600 W](../mistral5-nano-5090/hardware.md) with the same [Heretic MXFP4 pack](../mistral5-nano-5090/weights.md), FP8 KV, 1,048,576 context, 15 CPU workers, speculation level 4 and automatic placement. The [R5 engine](https://github.com/slow4cyl/basalt-zen5-5090-nano/commit/d0a61204ee1e85c17a0bf85e3394d01db6153887) and [R6 engine](https://github.com/slow4cyl/basalt-zen5-5090-nano/commit/22a6ff8925d8b8e954d6c3dff24ba1c9d895bad2) each had 163 GPU and 349 RAM homes per layer. Disk spill and prefix reuse were zero.
+
+Both builds predicted the next token after each supplied prefix. We compared their top 256 scores with the [published Nano assistant reference](https://huggingface.co/datasets/jesdga/basalt-quality-v2/resolve/0213ca223ffee2d55c5059f597eb51868a8d8585/mistral5-nano-preview/ref_mistral5_nano_assistant.safetensors). The reference uses stock weights, BF16 activations and BF16 KV. Heretic changes the weights, so absolute scores include model differences. Use the **paired change** to compare builds. Lower KL and perplexity ratios and higher top-choice agreement are better.
+
+| Group and measure | R5 | R6 | Paired change |
+| --- | ---: | ---: | ---: |
+| Seven long inputs · Mean KL divergence, nats | 0.058196 ± 0.005554 | 0.058196 ± 0.005554 | 0.000000 ± 0.000000 |
+| Seven long inputs · Top choice vs reference, % | 93.3121 ± 0.4901 | 93.3121 ± 0.4901 | 0.0000 ± 0.0000 |
+| Seven long inputs · Perplexity ratio vs reference | 1.057196 ± 0.006663 | 1.057196 ± 0.006663 | 0.000000 ± 0.000000 |
+| 17 additional splits · Mean KL divergence, nats | 0.015500 ± 0.002120 | 0.015500 ± 0.002120 | 0.000000 ± 0.000000 |
+| 17 additional splits · Top choice vs reference, % | 96.5993 ± 0.4341 | 96.5993 ± 0.4341 | 0.0000 ± 0.0000 |
+| 17 additional splits · Perplexity ratio vs reference | 1.019357 ± 0.003415 | 1.019357 ± 0.003415 | 0.000000 ± 0.000000 |
+
+Each ± value is one standard error from 2,000 resamples of whole conversations. The last column is R6 minus R5 with the same draws, in percentage points for top choice. The test allows up to one paired standard error of higher mean KL or lower top-choice agreement. The long-input check covered **12,530** assistant positions, including reasoning. Perplexity uses the 12,530 positions where the reference included the target.
+
+Seven conversations (410–416) exercised the scan at the normal prompt boundary. To check chat and code, we also moved the boundary to the last 256 assistant tokens in 17 other conversations with at least 3,072 preceding tokens. This forced Nano to process the earlier part of an answer as a prompt. Those 4,352 positions are reported separately. Together these are 24 of the 417 published conversations. R5’s long-input scores were preserved from an earlier run on the same machine, boot, binary and settings. The other checks ran fresh on both builds.
+
+**R5 and R6 produced byte-identical top-256 score files on both sets.** The precision comparison covers these prefixes and the supplied target tokens. Other prompts, sampling and hardware may give different answers.
+
+[Protocol and measured performance](../mistral5-nano-5090/r6.md) · [Per-conversation sums, quality intervals and checksums](../mistral5-nano-5090/r6-checks.json)
 
 ## Tensor mode
 

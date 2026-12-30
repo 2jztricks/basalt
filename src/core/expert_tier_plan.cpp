@@ -35,17 +35,30 @@ bool ExpertTier::recalled() const {
     return false;
 }
 
-bool ExpertTier::bulk_place(int layer, int e, uint64_t stamp) {
+bool ExpertTier::bulk_place(int layer, int e, uint64_t stamp, const std::vector<int32_t>* previous) {
     if (bulk_submit_failed_ || !pinned(layer, e)) return false;
     const uint64_t bytes = blob_bytes_at(layer, e);
     const uint64_t at = stamp ? stamp : ++tick_;
     uint64_t best = ~0ull;
-    const int32_t slot = oldest_slot(layer, /*homes_too=*/false, best, bytes);
+    // Reclaim an unchanged entry in its own logical slot. The physical map must stay in
+    // depth order so a subsequent scratch loan still removes a suffix from each layer.
+    int32_t slot = -1;
+    if (previous) {
+        const int64_t nb = base_slots(), lo = ext_lo(layer), end = lo + ext_n(layer);
+        for (int64_t i = lo; i < end; ++i)
+            if ((*previous)[(size_t) i] == e && owner_[(size_t) (nb + i)] < 0) {
+                slot = (int32_t) (nb + i);
+                break;
+            }
+    }
+    const bool retained = slot >= 0;
+    if (!retained) slot = oldest_slot(layer, /*homes_too=*/false, best, bytes);
     if (slot < 0 || owner_[(size_t) slot] >= 0) return false;
     bulk_pending_.push_back({layer, e, slot});
     owner_[(size_t) slot] = e;
     busy_[(size_t) slot] = 1;
     stamp_[(size_t) layer * n_expert_ + e] = at;
+    if (retained) return true;
     uint8_t* dst = const_cast<uint8_t*>(slot_ptr(slot));
     if (const cudaError_t ce = cudaMemcpyAsync(dst, blob_of(layer, e), bytes, cudaMemcpyHostToDevice, copy_stream_);
         ce != cudaSuccess) {
@@ -574,12 +587,13 @@ uint64_t ExpertTier::ext_alloc_bytes_for(int64_t per) const {
     return sum ? core::cuda_malloc_bytes(sum + ExpertCache::kReadPast) : 0ull;
 }
 
-int64_t ExpertTier::fit_ext_slots(int64_t cap, bool live_fit) const {
+int64_t ExpertTier::fit_ext_slots(int64_t cap, bool live_fit, std::string* failure) const {
     uint64_t free_b = 0, total_b = 0;
     std::string why;
     if (!core::device_memory(-1, free_b, total_b, why)) {
         if (live_fit)
             basalt::log::warn(s_.area.c_str(), "VRAM expert tier cannot query free memory for regrowth: %s", why.c_str());
+        if (failure) *failure = s_.name + ": cannot read free device memory: " + why;
         return live_fit ? 0 : cap;
     }
     // A prompt can retain mapped direct-file slots even while ext_per_layer_ is zero.
@@ -590,13 +604,31 @@ int64_t ExpertTier::fit_ext_slots(int64_t cap, bool live_fit) const {
         ? fit_tiered_ext_slots(avail_b, room, free_floor_, cap)
         : core::policy::grow_slots(avail_b, room, free_floor_, one_each_, per_layer_, n_expert_, per_layer_ + cap));
     if (live_fit && !any_per_expert()) {
+        if (failure) n = std::min(n, core::policy::reopen_slots(avail_b, free_floor_, ExpertCache::kReadPast, one_each_, cap));
         // Account for per-layer weighted counts, ExpertCache::kReadPast, and CUDA allocation granularity.
         while (n > 0 && (avail_b <= free_floor_ || ext_alloc_bytes_for(n) > avail_b - free_floor_)) --n;
     }
     return n;
 }
 
-void ExpertTier::grow_start(bool live_fit) {
+void ExpertTier::grow_start(bool live_fit) { start_extension(live_fit, nullptr); }
+
+bool ExpertTier::grow_above_floor(std::string& err) {
+    if (ext_per_layer_ || exact_per_layer_ > 0 || frozen() || homes_.main <= 0 || any_per_expert() ||
+        direct_vram_ssd_ || keeping_for_prompt())
+        return grow(/*live_fit=*/true);
+    std::string failure;
+    start_extension(true, &failure);
+    if (!grow_finish() || tier_failed_) {
+        err = s_.name + ": failed to restore the VRAM expert tier";
+        return false;
+    }
+    if (failure.empty()) return true;
+    err = std::move(failure);
+    return false;
+}
+
+void ExpertTier::start_extension(bool live_fit, std::string* failure) {
     if (tier_failed_ || ext_lent_bytes_ || cache_.mapped_bytes() < cache_.full_mapped_bytes()) return;
     if (ext_partial_lend()) {
         const bool can_widen = ext_per_layer_ < ext_n_ && fit_ext_slots(ext_n_, live_fit) > ext_per_layer_;
@@ -654,7 +686,7 @@ void ExpertTier::grow_start(bool live_fit) {
     if (ext_per_layer_ >= ext_n_ || ext_n_ < 1 || per_layer_ >= n_expert_ ||
         !cache_.valid() || !base_ready())
         return;
-    const int64_t n = fit_ext_slots(ext_n_, live_fit);
+    const int64_t n = fit_ext_slots(ext_n_, live_fit, failure);
     const std::vector<int64_t> counts = ext_counts_for(n);
     std::vector<int64_t> elo((size_t) n_layers_ + 1, 0);
     for (int l = 0; l < n_layers_; ++l) elo[(size_t) l + 1] = elo[(size_t) l] + counts[(size_t) l];
@@ -735,6 +767,18 @@ void ExpertTier::grow_start(bool live_fit) {
         basalt::log::warn(s_.area.c_str(), "VRAM expert tier cannot take back its %lld slots per layer beside the prompt workspaces: %s",
                           (long long) n, err.c_str());
         return;
+    }
+    if (failure) {
+        // The driver may round up, or another allocation may have raced the sizing query.
+        // Do this before publishing owners or consuming a single recall entry.
+        uint64_t free_b = 0, total_b = 0;
+        const bool known = core::device_memory(-1, free_b, total_b, err);
+        if (!known || free_b < free_floor_) {
+            if (cudaStreamSynchronize(copy_stream_) != cudaSuccess) tier_failed_ = true;
+            ext_.close();
+            if (!known) *failure = s_.name + ": cannot verify the VRAM reserve: " + err;
+            return;
+        }
     }
     ext_zero_pending_ = true;
     ext_loan_zero_pending_ = false;

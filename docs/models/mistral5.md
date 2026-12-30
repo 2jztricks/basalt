@@ -224,10 +224,14 @@ apart. A user turn of text and then one picture is rendered with the picture fir
 
 ## Vision
 
-`--vision dynamic` is the one image mode: the encoder runs in the engine, on the main card, with its weights (3.1 GiB) staged in
-page-locked RAM; a picture borrows up to 0.85 GiB of the card from the expert copies while it is encoded and gives them back
-when the answer starts. `--vision cpu` and a GPU number (the sidecar) are refused; without `--vision` a request with an image
-gets a 400. A picture is read at its own aspect ratio, up to 1,540 pixels a side, one row of the model's width for each 28 x 28
+`--vision dynamic` runs the encoder on the main GPU. The default stages the weights in about 3.1 GiB
+of page-locked RAM. When that allocation fails, the encoder can stage two layers at a time instead.
+With `--vision-stream`, it reads the weights from the model file as needed. Pictures in one request
+can share uploads, with [precision selected for each fitted grid](../precision/mistral5.md).
+The encoder borrows temporary GPU memory from the expert copies when needed.
+
+The model rejects `--vision cpu` and a sidecar GPU number. Without vision, an image request returns HTTP 400.
+A picture is read at its own aspect ratio, up to 1,540 pixels a side, one row of the model's width for each 28 x 28
 pixel cell, so a 448 x 336 picture is 192 rows plus 12 line breaks, and a 1,316 x 1,080 one about 1,900.
 
 With one configured slot and experts on a peer, two pictures of the same shape can share an expert pass with the text

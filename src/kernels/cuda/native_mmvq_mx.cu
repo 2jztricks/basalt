@@ -10,10 +10,12 @@
 // variants (mx_mmvq_stage, mx_mmvq_cpasync_stage, pair, grouped, rows) replay the exact same tree, so every output is
 // bitwise identical across warp counts, row block sizes, load widths, and column counts.
 #include "basalt/kernels/cuda_launch.hpp"
+#include "basalt/kernels/mx_down_layout.cuh"
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/kernels/pdl.hpp"
 #include "basalt/throw.hpp"
 #include "mx_mma.cuh"
+#include "mx7_layout.cuh"
 #include "native_mmvq_mx_cpasync.cuh"
 #include "native_mmvq_mx_epilogue.cuh"
 
@@ -24,6 +26,8 @@
 
 namespace basalt::kernels {
 namespace {
+
+#include "native_mmvq_channels.cuh"
 
 constexpr int kRowsPerBlock = 16;
 
@@ -153,11 +157,11 @@ __device__ __forceinline__ T mx_input(const T* p) {
 /// pdl_wait() using plain __ldg, then consumes them after pdl_wait() before entering the main loop at m = 1.
 /// PK: the activations are the packed records of native_mxfp8_pack_act, read as two 8-byte loads a column tile.
 template <int TY, int CT, int WPB, bool BF16_U4, int RPB = 16, bool GATHER = false, bool COHERENT_X = false,
-          int STAGE = 0, bool PAIRS = false, bool PK = false>
+          int STAGE = 0, bool PAIRS = false, bool PK = false, bool Compact = false, int Unroll = 4>
 __device__ __forceinline__ void mx_mmvq_stage(const uint8_t* __restrict__ w_base, const uint32_t* x_base,
                                               float* __restrict__ y_base, int n_in, int ncols, int64_t x_col_words,
                                               int64_t y_col_stride, int row0, int col0, int tid, float* s_part,
-                                              const int* __restrict__ gather = nullptr) {
+                                              const int* __restrict__ gather = nullptr, int scale = 0) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     static_assert(WPB == 8 || WPB == 16 || WPB == 32);
     static_assert(RPB == 8 || RPB == 16);
@@ -175,8 +179,8 @@ __device__ __forceinline__ void mx_mmvq_stage(const uint8_t* __restrict__ w_base
     const int wp_lo = wp & 7, wp_hi = wp >> 3;
     const int nb = n_in / 32;
     const int64_t rb = row_bytes<TY>(n_in);
-    const uint8_t* wra = w_base + (int64_t) (GATHER ? gather[row0 + g] : row0 + g) * rb;
-    const uint8_t* wrb = GATHER ? w_base + (int64_t) gather[row0 + 8 + g] * rb : wra + 8 * rb;
+    const uint8_t* wra = Compact ? nullptr : w_base + (int64_t) (GATHER ? gather[row0 + g] : row0 + g) * rb;
+    const uint8_t* wrb = Compact ? nullptr : GATHER ? w_base + (int64_t) gather[row0 + 8 + g] * rb : wra + 8 * rb;
     // the thread's activation columns: B fragment column 8 ct + g, C fragment columns 8 ct + 2 t and the next
     const uint32_t* xg[CT];
     const uint32_t* x0[CT];
@@ -261,27 +265,37 @@ __device__ __forceinline__ void mx_mmvq_stage(const uint8_t* __restrict__ w_base
             }
         }
     }
-#pragma unroll 4
+#pragma unroll Unroll
     for (int m = kStage; m < (nb + WPB - 1) / WPB; ++m) {
         const int u = wp + WPB * m;
         if (u >= nb) break;   // warp-uniform: the warps past the row's last block
         const int s = kChains == 1 ? 0 : (m & (kChains - 1));
         uint32_t a0[4], a1[4];
         float dwa = 1.0f, dwb = 1.0f;
-        if constexpr (PAIRS) {
+        if constexpr (Compact) {
+            static_assert(TY == 46 && !PAIRS && RPB == 16 && !GATHER && !PK && STAGE == 0);
+            const auto f = mx7::read(w_base, scale, (row0 >> 4) * mx7::kBlocks + u, lane);
+            mx7::fragments(f.w, a0, a1);
+            dwa = __uint_as_float(f.sa << 23);
+            dwb = __uint_as_float(f.sb << 23);
+        } else if constexpr (PAIRS) {
             static_assert(TY == 46 && RPB == 16 && !GATHER);
-            const uint8_t* tile = w_base + (size_t) row0 * rb;
-            const uint32_t* p = reinterpret_cast<const uint32_t*>(tile + (size_t) u * 512) + t * 8 + g;
-            const uint32_t scales = __ldg(reinterpret_cast<const uint16_t*>(tile + (size_t) 512 * nb) + u * 8 + g);
-            dwa = mxmma::ue8m0_f32(scales & 255u);
-            dwb = mxmma::ue8m0_f32(scales >> 8);
+            if (mx_down_channels(3072, n_in)) {
+                channel_fragments(w_base + (size_t) (row0 & ~31) * rb, row0 & 16, u, nb, g, t, a0, a1, dwa, dwb);
+            } else {
+                const uint8_t* tile = w_base + (size_t) row0 * rb;
+                const uint32_t* p = reinterpret_cast<const uint32_t*>(tile + (size_t) u * 512) + t * 8 + g;
+                const uint32_t scales = __ldg(reinterpret_cast<const uint16_t*>(tile + (size_t) 512 * nb) + u * 8 + g);
+                dwa = mxmma::ue8m0_f32(scales & 255u);
+                dwb = mxmma::ue8m0_f32(scales >> 8);
 #pragma unroll
-            for (int j = 0; j < 2; ++j) {
-                const uint32_t q0 = __ldg(p + j * 32), q1 = __ldg(p + j * 32 + 64);
-                a0[2 * j] = mxmma::e4m3x2_half2(q0);
-                a0[2 * j + 1] = mxmma::e4m3x2_half2(q0 >> 16);
-                a1[2 * j] = mxmma::e4m3x2_half2(q1);
-                a1[2 * j + 1] = mxmma::e4m3x2_half2(q1 >> 16);
+                for (int j = 0; j < 2; ++j) {
+                    const uint32_t q0 = __ldg(p + j * 32), q1 = __ldg(p + j * 32 + 64);
+                    a0[2 * j] = mxmma::e4m3x2_half2(q0);
+                    a0[2 * j + 1] = mxmma::e4m3x2_half2(q0 >> 16);
+                    a1[2 * j] = mxmma::e4m3x2_half2(q1);
+                    a1[2 * j + 1] = mxmma::e4m3x2_half2(q1 >> 16);
+                }
             }
         } else if constexpr (TY == 46) {
             const uint8_t* ba = wra + (u >> 2) * kMxBlock;
@@ -822,7 +836,10 @@ bool native_mxfp8_pairs(uint8_t* weights, int n_in, void* scratch, size_t bytes,
     auto* dst = static_cast<uint8_t*>(scratch);
     auto* flag = reinterpret_cast<unsigned*>(dst + size);
     if (cudaMemset(flag, 0, sizeof(unsigned)) != cudaSuccess) return false;
-    pair_layout<<<dim3(192, (unsigned) (n_in / 256)), 256>>>(weights, dst, n_in, flag);
+    if (mx_down_channels(3072, n_in))
+        channel_layout<<<dim3(96, (unsigned) (n_in / 256)), 256>>>(weights, dst, n_in, flag);
+    else
+        pair_layout<<<dim3(192, (unsigned) (n_in / 256)), 256>>>(weights, dst, n_in, flag);
     unsigned invalid = 1;
     if (cudaGetLastError() != cudaSuccess ||
         cudaMemcpy(&invalid, flag, sizeof(unsigned), cudaMemcpyDeviceToHost) != cudaSuccess)
@@ -839,10 +856,15 @@ void native_mxfp8_paired_mmvq(const uint8_t* w, const void* xq, float* y, int n_
     const auto* x = static_cast<const uint32_t*>(xq);
     const auto s = static_cast<cudaStream_t>(stream);
     if (ncols <= 4) {
-        if (n_in == 2048)       launch_pdl(pair_down<2048>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
-        else if (n_in == 4096)  launch_pdl(pair_down<4096>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
-        else if (n_in == 6144)  launch_pdl(pair_down<6144>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
-        else                    launch_pdl(pair_down<12288>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
+        if (mx_down_channels(3072, n_in)) {
+            const auto* codes = reinterpret_cast<const uint32_t*>(w);
+            if (n_in == 4096) launch_pdl(channel_down<4096>, dim3(96), dim3(1024), 0, s, codes, x, y, ncols);
+            else launch_pdl(channel_down<12288>, dim3(96), dim3(1024), 0, s, codes, x, y, ncols);
+        } else if (n_in == 2048) {
+            launch_pdl(pair_down<2048>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
+        } else {
+            launch_pdl(pair_down<6144>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
+        }
     } else if (ncols <= 8) {
         launch_pdl(mx_mmvq_kernel<46, 1, 16, false, 16, 0, true>, dim3(192), dim3(512), 0, s, w, x, y, n_in, 3072, 3072, ncols);
     } else if (ncols <= 16) {
@@ -954,5 +976,9 @@ void native_mxfp8_mmvq_relu2_q8_1(const void* weights, const void* x_q8_1, void*
 void native_bf16_mmvq(const void* weights, const void* x_q8_1, float* y, int n_in, int n_out, int ncols, void* stream) {
     launch<30>(weights, x_q8_1, y, n_in, n_out, n_out, ncols, stream);
 }
+
+#include "mx7_pack.cuh"
+#include "mx7_wide.cuh"
+#include "mx7_use.cuh"
 
 }  // namespace basalt::kernels

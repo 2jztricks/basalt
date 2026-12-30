@@ -3,10 +3,12 @@
 #include "basalt/models/mistral5/kernels.hpp"
 
 #include "basalt/kernels/doorbell.cuh"
+#include "basalt/kernels/mx7.hpp"
 #include "basalt/kernels/pdl.hpp"
 #include "basalt/kernels/q8_1_finite.hpp"
 #include "basalt/throw.hpp"
 
+#include "moe_ring_plan.hpp"
 #include "peer_flags.cuh"
 
 #include <cuda_fp16.h>
@@ -50,18 +52,12 @@ __device__ __forceinline__ void quantize_latent(const float* lat, Q81* q8, int i
     if (i % 32 == 0) q8[i / 32].ds = bk::q8_1_ds(d, sum);
 }
 
-// Block 0 forms the stable on-card expert plan (9-bit ballot radix count); other blocks quantize latent rows to q8_1.
-__global__ void __launch_bounds__(64) plan_q8_kernel(const int32_t* ids, int pairs, const unsigned long long* tab,
-                                                     const float* lat, Q81* q8, unsigned long long* ptr,
-                                                     int32_t* start, int32_t* ng, int32_t* dst, int32_t* tok) {
-    bk::pdl_launch_dependents();
-    bk::pdl_wait();
+// Only warps 0 and 1 publish. Any additional warps have zero blob and
+// still participate in the CTA barrier.
+__device__ __forceinline__ void plan_small(const int32_t* ids, int pairs, const unsigned long long* tab,
+                                           unsigned long long* ptr, int32_t* start, int32_t* ng,
+                                           int32_t* dst, int32_t* tok) {
     const int t = threadIdx.x;
-    if (blockIdx.x != 0) {
-        const int i = (blockIdx.x - 1) * 64 + t;
-        quantize_latent(lat, q8, i);
-        return;
-    }
     const int lane = t & 31, warp = t >> 5;
     const int a_raw = lane < pairs ? ids[lane] : -1;
     const int b_raw = lane + 32 < pairs ? ids[lane + 32] : -1;
@@ -88,7 +84,7 @@ __global__ void __launch_bounds__(64) plan_q8_kernel(const int32_t* ids, int pai
     __shared__ unsigned active[2], leaders[2];
     const unsigned live = __ballot_sync(~0u, blob != 0);
     const unsigned lead = __ballot_sync(~0u, blob && rank == 0);
-    if (!lane) {
+    if (!lane && warp < 2) {
         active[warp] = live;
         leaders[warp] = lead;
     }
@@ -109,6 +105,21 @@ __global__ void __launch_bounds__(64) plan_q8_kernel(const int32_t* ids, int pai
         dst[first + rank] = t;
         tok[first + rank] = t / 10;
     }
+}
+
+// Block 0 forms the stable on-card expert plan (9-bit ballot radix count); other blocks quantize latent rows to q8_1.
+__global__ void __launch_bounds__(64) plan_q8_kernel(const int32_t* ids, int pairs, const unsigned long long* tab,
+                                                     const float* lat, Q81* q8, unsigned long long* ptr,
+                                                     int32_t* start, int32_t* ng, int32_t* dst, int32_t* tok) {
+    bk::pdl_launch_dependents();
+    bk::pdl_wait();
+    const int t = threadIdx.x;
+    if (blockIdx.x != 0) {
+        const int i = (blockIdx.x - 1) * 64 + t;
+        quantize_latent(lat, q8, i);
+        return;
+    }
+    plan_small(ids, pairs, tab, ptr, start, ng, dst, tok);
 }
 
 // 65-320 routes (rows 7..32): publish resident masks and 9 bit planes per warp, then ballot-count in stable order.
@@ -182,11 +193,56 @@ __global__ void __launch_bounds__(32 * W) plan_q8_wide_kernel(const int32_t* ids
     }
 }
 
-__global__ void __launch_bounds__(kRingThreads) moe_ring_kernel(const int32_t* __restrict__ ids, int rows, int k,
-                                                                const unsigned long long* __restrict__ tab,
-                                                                const float* __restrict__ x, int width, int layer, float* x_m,
-                                                                int32_t* ids_m, MoeBell* bell, uint32_t* seq, uint32_t mode,
-                                                                const uint8_t* __restrict__ has) {
+// One warp per latent row and one for the system-scope abort load. Vote over the
+// ten routes instead of marking rows with atomics. Only device data may be read
+// while the abort check is pending. Never overwrite an unanswered host visit.
+__device__ __forceinline__ void ring_rows(const int32_t* __restrict__ ids, int rows,
+                                          const unsigned long long* __restrict__ tab, const float* __restrict__ x,
+                                          int layer, float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq) {
+    const int t = threadIdx.x, r = t >> 5, lane = t & 31;
+    const int i = r * 10 + lane;
+    const bool valid = r < rows && lane < 10;
+    const int e = valid ? ids[i] : -1;
+    const bool send = __any_sync(~0u, e >= 0 && !tab[e]);
+    if (!__syncthreads_or(send)) return;
+
+    const bool stopped = t == rows * 32 && bk::doorbell_load_acquire(&bell->abort);
+    uint32_t ticket = 0;
+    if (!t) {
+        ticket = *seq + 1;
+        if (!ticket) ticket = 1;
+        *seq = ticket;
+    }
+    float4 row[6];
+    if (send) {
+        const float4* src = reinterpret_cast<const float4*>(x + 768 * r);
+#pragma unroll
+        for (int j = 0; j < 6; ++j) row[j] = src[lane + j * 32];
+    }
+    if (__syncthreads_or(stopped)) return;
+    if (valid) ids_m[i] = e;
+    if (send) {
+        float4* dst = reinterpret_cast<float4*>(x_m + 768 * r);
+#pragma unroll
+        for (int j = 0; j < 6; ++j) dst[lane + j * 32] = row[j];
+    }
+    if (!t) bk::doorbell_store_relaxed(&bell->ticket, ticket);
+    __syncthreads();
+    if (!t) bk::doorbell_store_release(&bell->ring, 1u | (uint32_t) layer << 8 | (uint32_t) rows << 16);
+}
+
+__global__ void __launch_bounds__(5 * 32)
+moe_ring_kernel_rows(const int32_t* __restrict__ ids, int rows, const unsigned long long* __restrict__ tab,
+                     const float* __restrict__ x, int layer, float* x_m, int32_t* ids_m, MoeBell* bell,
+                     uint32_t* seq) {
+    ring_rows(ids, rows, tab, x, layer, x_m, ids_m, bell, seq);
+}
+
+__device__ __forceinline__ void ring_visit(const int32_t* __restrict__ ids, int rows, int k,
+                                           const unsigned long long* __restrict__ tab,
+                                           const float* __restrict__ x, int width, int layer, float* x_m,
+                                           int32_t* ids_m, MoeBell* bell, uint32_t* seq, uint32_t mode,
+                                           const uint8_t* __restrict__ has) {
     namespace bk = basalt::kernels;
     __shared__ uint32_t off_rows[kBatchCap / 32], stopped;
     const int n = rows * k;
@@ -234,21 +290,65 @@ __global__ void __launch_bounds__(kRingThreads) moe_ring_kernel(const int32_t* _
     if (threadIdx.x == 0) bk::doorbell_store_release(&bell->ring, mode | (uint32_t) layer << 8 | (uint32_t) rows << 16);
 }
 
+__global__ void __launch_bounds__(kRingThreads) moe_ring_kernel(const int32_t* __restrict__ ids, int rows, int k,
+                                                                const unsigned long long* __restrict__ tab,
+                                                                const float* __restrict__ x, int width, int layer, float* x_m,
+                                                                int32_t* ids_m, MoeBell* bell, uint32_t* seq, uint32_t mode,
+                                                                const uint8_t* __restrict__ has) {
+    ring_visit(ids, rows, k, tab, x, width, layer, x_m, ids_m, bell, seq, mode, has);
+}
+
+// Separate CTAs keep the system-scope operations off the plan's critical path.
+// The next expert kernel still waits for the entire grid, including the ring.
+template <bool Rows>
+__global__ void __launch_bounds__(kRingThreads)
+ring_plan_kernel(const int32_t* ids, int rows, const unsigned long long* tab, const float* lat, int layer,
+                 float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, RingPlan plan) {
+    bk::pdl_launch_dependents();
+    bk::pdl_wait();
+    if (blockIdx.x == 0) {
+        // Warps beyond the last row and abort reader still reach every block barrier.
+        if constexpr (Rows) ring_rows(ids, rows, tab, lat, layer, x_m, ids_m, bell, seq);
+        else ring_visit(ids, rows, 10, tab, lat, 768, layer, x_m, ids_m, bell, seq, 1u, nullptr);
+    } else if (blockIdx.x == 1) {
+        plan_small(ids, rows * 10, tab, plan.ptr, plan.start, plan.ng, plan.dst, plan.tok);
+    } else {
+        const int i = (blockIdx.x - 2) * kRingThreads + threadIdx.x;
+        quantize_latent(lat, static_cast<Q81*>(plan.q8), i);
+    }
+}
+
+int warm_threshold(int rows, int k, int width, size_t warm_bytes, const uint8_t* peer) {
+    // On the single card, a short host job usually overlaps the current mixer.
+    // Only read the next GDP matrix early when enough off-card pairs can hide it.
+    const bool small = !peer && width == 768 && k == 10 && rows >= 2 && rows <= 4 &&
+                       (warm_bytes == 18432u * 24u * 132u || warm_bytes == bk::kMx7Stride);
+    return small ? (rows == 2 ? 2 : 3) : 1;
+}
+
+// Warmers follow either one block per pair or one block per token.
+__device__ __forceinline__ void warm_layer(const int32_t* ids, const unsigned long long* tab, const uint8_t* peer,
+                                           int n, int first, const char* warm, size_t warm_bytes, int need) {
+    int off = 0;
+    for (int i = threadIdx.x; i < n; i += kRingThreads) off |= ids[i] >= 0 && !tab[ids[i]] && !(peer && peer[ids[i]]);
+    // Small windows have one thread per pair. At larger widths need is one,
+    // so a thread covering several pairs still gives the original any-miss test.
+    if (__syncthreads_count(off) < need) return;
+    const size_t lines = warm_bytes / 128, count = gridDim.x - first, per = (lines + count - 1) / count;
+    const size_t l0 = (size_t) (blockIdx.x - first) * per, l1 = l0 + per < lines ? l0 + per : lines;
+    for (size_t l = l0 + threadIdx.x; l < l1; l += kRingThreads) asm volatile("prefetch.global.L2 [%0];" ::"l"(warm + l * 128));
+}
+
 // Block p: a pair off the card takes row p of the host's rows once its ticket is done; the card's pairs stay.
 __global__ void __launch_bounds__(kRingThreads) moe_merge_kernel(const int32_t* __restrict__ ids,
                                                                  const unsigned long long* __restrict__ tab,
                                                                  const float* host_rows, float* __restrict__ out, int width,
                                                                  MoeBell* bell, const uint32_t* seq, int n,
-                                                                 const char* warm, size_t warm_bytes, PeerLink link) {
+                                                                 const char* warm, size_t warm_bytes, PeerLink link, int need) {
     namespace bk = basalt::kernels;
     const int p = blockIdx.x;
-    if (p >= n) {   // a warming block: the next weights into L2 while a pair waits on the host
-        int off = 0;
-        for (int i = threadIdx.x; i < n; i += kRingThreads) off |= ids[i] >= 0 && !tab[ids[i]] && !(link.has && link.has[ids[i]]);
-        if (!__syncthreads_or(off)) return;
-        const size_t lines = warm_bytes / 128, per = (lines + gridDim.x - n - 1) / (gridDim.x - n);
-        const size_t l0 = (size_t) (p - n) * per, l1 = l0 + per < lines ? l0 + per : lines;
-        for (size_t l = l0 + threadIdx.x; l < l1; l += kRingThreads) asm volatile("prefetch.global.L2 [%0];" ::"l"(warm + l * 128));
+    if (p >= n) {
+        warm_layer(ids, tab, link.has, n, n, warm, warm_bytes, need);
         return;
     }
     const int e = ids[p];
@@ -272,6 +372,99 @@ __global__ void __launch_bounds__(kRingThreads) moe_merge_kernel(const int32_t* 
     }
 }
 
+__device__ __forceinline__ float warp_sum_ring(float v) {
+#pragma unroll
+    for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+    return v;
+}
+
+__device__ __forceinline__ float block_sum_ring(float v) {
+    __shared__ float part[kRingThreads / 32];
+    __shared__ float total;
+    v = warp_sum_ring(v);
+    if ((threadIdx.x & 31) == 0) part[threadIdx.x >> 5] = v;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        float s = 0.f;
+        for (int i = 0; i < kRingThreads / 32; ++i) s += part[i];
+        total = s;
+    }
+    __syncthreads();
+    return total;
+}
+
+// Single-card fused merge + latent_combine (k = 10, width = 768): blocks 0..rows-1 own one row each and spin on the
+// bell only when their row has an off-card pick; remaining blocks use the same warm range and thresholds as moe_merge.
+__global__ void __launch_bounds__(kRingThreads)
+moe_merge_combine_kernel(const int32_t* __restrict__ ids, const float* __restrict__ weights, int rows,
+                         const unsigned long long* __restrict__ tab, const float* host_rows,
+                         const float* __restrict__ card_rows, const float* __restrict__ norm, float eps,
+                         float* __restrict__ out, MoeBell* bell, const uint32_t* seq,
+                         const char* warm, size_t warm_bytes, int need) {
+    constexpr int kK = 10;
+    constexpr int kWidth = 3 * kRingThreads;
+    const int r = (int) blockIdx.x;
+    if (r >= rows) {
+        // All blocks must signal. The warmers only read and never wait on the host.
+        if (rows <= 4) bk::pdl_launch_dependents();
+        warm_layer(ids, tab, nullptr, rows * kK, rows, warm, warm_bytes, need);
+        return;
+    }
+
+    __shared__ float s_w[kK];
+    __shared__ uint32_t s_off_mask;
+    const int t = threadIdx.x;
+    // The norm is independent of both the pick mask and the host reply.
+    float gain[3];
+#pragma unroll
+    for (int c = 0; c < 3; ++c) gain[c] = norm[t + c * kRingThreads];
+    if (t < 32) {
+        const size_t p = (size_t) r * kK + t;
+        const int e = t < kK ? ids[p] : -1;
+        if (t < kK) s_w[t] = weights[p];
+        // The first warp gathers the ten picks. Only lane zero acquires the reply.
+        uint32_t mask = __ballot_sync(~0u, e >= 0 && !tab[e]);
+        if (!t) {
+            if (mask && !bk::doorbell_spin(&bell->done, *seq, &bell->abort, 8)) mask = 0;
+            s_off_mask = mask;
+        }
+    }
+    __syncthreads();
+    // Every merging block has passed the host wait or abort. The up projection can stage
+    // its constant weights now. Its pdl_wait still precedes the first read of out.
+    if (rows <= 4) bk::pdl_launch_dependents();
+    const uint32_t off_mask = s_off_mask;
+
+    float wj[kK];
+#pragma unroll
+    for (int j = 0; j < kK; ++j) wj[j] = s_w[j];
+
+    float saved[3];
+    float ss = 0.f;
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const int i = t + c * kRingThreads;
+        float ev[kK];
+#pragma unroll
+        for (int j = 0; j < kK; ++j) {
+            const size_t idx = ((size_t) r * kK + j) * kWidth + i;
+            ev[j] = (off_mask & (1u << j)) ? __ldcv(host_rows + idx) : card_rows[idx];
+        }
+        float v = 0.f;
+#pragma unroll
+        for (int j = 0; j < kK; ++j) v += wj[j] * ev[j];
+        saved[c] = v;
+        ss += v * v;
+    }
+    const float inv = 1.0f / sqrtf(block_sum_ring(ss) / (float) kWidth + eps);
+    float* o = out + (size_t) r * kWidth;
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const int i = t + c * kRingThreads;
+        o[i] = saved[c] * inv * gain[c];
+    }
+}
+
 }  // namespace
 
 void moe_plan_q8(const int32_t* ids, int rows, const unsigned long long* tab, const float* lat, void* q8,
@@ -291,13 +484,32 @@ void moe_plan_q8(const int32_t* ids, int rows, const unsigned long long* tab, co
     check("moe_plan_q8");
 }
 
+void moe_ring_plan_q8(const int32_t* ids, int rows, const unsigned long long* tab, const float* lat, int layer,
+                      float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, RingPlan plan, void* stream) {
+    if (rows < 2 || rows > 4 || layer < 0 || layer > 0xff)
+        basalt::throw_runtime("mistral5 moe_ring_plan_q8: rows or layer");
+    static_assert(3 * kRingThreads == 768);
+    const bool aligned = lat && x_m && !((reinterpret_cast<uintptr_t>(lat) | reinterpret_cast<uintptr_t>(x_m)) & 15u);
+    const auto kernel = aligned ? ring_plan_kernel<true> : ring_plan_kernel<false>;
+    bk::launch_pdl(kernel, dim3(2 + 3 * rows), dim3(kRingThreads), 0, (cudaStream_t) stream,
+                   ids, rows, tab, lat, layer, x_m, ids_m, bell, seq, plan);
+    check("moe_ring_plan_q8");
+}
+
 void moe_ring(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* x, int width, int layer,
               float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, void* stream, bool peer_only, const uint8_t* peer_has) {
     if (rows <= 0) return;
     if (rows > kBatchCap || rows * k > 16 * kBatchCap || layer < 0 || layer > 0xff)
         basalt::throw_runtime("mistral5 moe_ring: rows, pairs or layer");
-    moe_ring_kernel<<<1, kRingThreads, 0, (cudaStream_t) stream>>>(ids, rows, k, tab, x, width, layer, x_m, ids_m, bell, seq,
-                                                                   peer_only ? 3u : 1u, peer_only ? nullptr : peer_has);
+    if (rows <= 4 && k == 10 && width == 768 && !peer_only && !peer_has && x && x_m &&
+        !((reinterpret_cast<uintptr_t>(x) | reinterpret_cast<uintptr_t>(x_m)) & 15u)) {
+        moe_ring_kernel_rows<<<1, (rows + 1) * 32, 0, (cudaStream_t) stream>>>(ids, rows, tab, x, layer, x_m, ids_m,
+                                                                              bell, seq);
+    } else {
+        moe_ring_kernel<<<1, kRingThreads, 0, (cudaStream_t) stream>>>(ids, rows, k, tab, x, width, layer, x_m, ids_m,
+                                                                       bell, seq, peer_only ? 3u : 1u,
+                                                                       peer_only ? nullptr : peer_has);
+    }
     check("moe_ring");
 }
 
@@ -309,9 +521,23 @@ void moe_merge(const int32_t* ids, int rows, int k, const unsigned long long* ta
     // layer's copy cannot overwrite it while an earlier one is still in flight.
     if (link.has) peer_wait(link, stream, warm, warm_bytes);
     const int n = rows * k, warmers = warm && warm_bytes ? kWarmBlocks : 0;
+    const int need = warm_threshold(rows, k, width, warm_bytes, link.has);
     moe_merge_kernel<<<(unsigned) (n + warmers), kRingThreads, 0, (cudaStream_t) stream>>>(
-        ids, tab, host_rows, out, width, bell, seq, n, static_cast<const char*>(warm), warm_bytes, link);
+        ids, tab, host_rows, out, width, bell, seq, n, static_cast<const char*>(warm), warm_bytes, link, need);
     check("moe_merge");
+}
+
+void moe_merge_combine(const int32_t* ids, const float* weights, int rows, const unsigned long long* tab,
+                       const float* host_rows, const float* card_rows, const float* norm, float eps, float* out,
+                       MoeBell* bell, const uint32_t* seq, void* stream, const void* warm, size_t warm_bytes) {
+    if (rows <= 0) return;
+    if (rows > kSoloRows) basalt::throw_runtime("mistral5 moe_merge_combine: rows > kSoloRows");
+    const int warmers = warm && warm_bytes ? kWarmBlocks : 0;
+    const int need = warm_threshold(rows, 10, 768, warm_bytes, nullptr);
+    moe_merge_combine_kernel<<<(unsigned) (rows + warmers), kRingThreads, 0, (cudaStream_t) stream>>>(
+        ids, weights, rows, tab, host_rows, card_rows, norm, eps, out, bell, seq,
+        static_cast<const char*>(warm), warm_bytes, need);
+    check("moe_merge_combine");
 }
 
 }  // namespace basalt::models::mistral5

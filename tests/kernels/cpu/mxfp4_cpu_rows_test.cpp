@@ -11,7 +11,8 @@
 #include "basalt/kernels/cpu/swiglu.hpp"
 #include "basalt/platform/clock.hpp"
 #include "basalt/platform/compiler.hpp"
-#include "../../../src/kernels/cpu/sectors/async.hpp"
+#include "../../../src/kernels/cpu/sectors/landing.hpp"
+#include "relu2_reference.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -250,14 +251,65 @@ int check_extremes(Mode mode) {
     return bad;
 }
 
+// Complete two RAM layers in parallel. Stand in for the device with the same
+// reversible transform so both rollback paths can be checked without a GPU.
+int check_landing(const std::vector<uint8_t>& weights) {
+    using namespace cpu::sectors;
+    cpu::ExpertPool pool(2);
+    if (pool.active_workers() < 2) return 0;
+    struct alignas(64) Plane { uint8_t data[kPlane]; };
+    auto planes = std::make_unique<Plane[]>(3);
+    enum Case { Good, BadRam, BadDevice, UndoFailed, Duplicate, Missing };
+    for (Case test : {Good, BadRam, BadDevice, UndoFailed, Duplicate, Missing}) {
+        Landing landing(2);
+        for (int i = 0; i < 3; ++i) std::memcpy(planes[i].data, weights.data(), kPlane);
+        if (test == BadRam) planes[1].data[0] = 47;
+        if (test == BadDevice || test == UndoFailed) planes[2].data[0] = 171;
+        landing.add(0, planes[0].data);
+        landing.add(1, planes[1].data);
+        landing.all.device.push_back(planes[2].data);
+        std::thread other([&] { landing.landed(pool, 1); });
+        landing.landed(pool, 2);   // draft
+        if (test != Missing) landing.landed(pool, 0);
+        if (test == Duplicate) landing.landed(pool, 0);
+        other.join();
+        int calls = 0;
+        const auto result = landing.finish(pool, [&](uint8_t* const* p, int n, bool undo, bool& valid) {
+            if (n != 1 || undo != (calls == 1)) return false;
+            ++calls;
+            if (undo && test == UndoFailed) return false;
+            if (undo) revert(*p);
+            else if constexpr (basalt::platform::kX86) valid = arrange(*p);
+            return true;
+        });
+        if (test == UndoFailed) {
+            if (result != Landing::Result::Failed || calls != 2) return 1;
+            continue;
+        }
+        if (test == Duplicate || test == Missing) {
+            if (result != Landing::Result::Failed || calls != 0) return 1;
+            continue;
+        }
+        if (test == Good) {
+            if (result != Landing::Result::Packed || calls != 1) return 1;
+            for (int i = 0; i < 3; ++i) revert(planes[i].data);
+        } else if (result != Landing::Result::Canonical || calls != (test == BadRam ? 0 : 2)) return 1;
+        for (int i = 0; i < 3; ++i) {
+            const int first = test == BadRam && i == 1 ? 47 : test == BadDevice && i == 2 ? 171 : weights[0];
+            if (planes[i].data[0] != first || std::memcmp(planes[i].data + 1, weights.data() + 1, kPlane - 1)) return 1;
+        }
+    }
+    return 0;
+}
+
 // Round trip through the workers, including the gateless up rows and the split batch handoff.
-int check_sector_pool(const std::vector<uint8_t>& weights) {
+int check_sector_pool(const std::vector<uint8_t>& weights, float cap) {
     using namespace cpu::sectors;
     constexpr int H = 768, FF = 4096, T = 3;
     cpu::NativeFmt f{};
     std::string err;
     if (!cpu::native_fmt(GGML_TYPE_MXFP4, GGML_TYPE_MXFP4, H, FF, f, err)) return 1;
-    cpu::native_fmt_gateless(f, 16.f);
+    cpu::native_fmt_gateless(f, cap);
     if (f.down_off != kPlane || f.bytes != 2 * kPlane) return 1;
     struct alignas(64) Blob { uint8_t data[2 * kPlane]; };
     auto blob = std::make_unique<Blob>();
@@ -277,6 +329,23 @@ int check_sector_pool(const std::vector<uint8_t>& weights) {
         job.out[t] = ref[t];
     }
     pool.run_split_multi_native(f, &job, 1);
+    if (cap == 16.f) {
+        // Dense down still uses signed Q8_0. Change the reference only for the sector dispatch.
+        alignas(64) float ff[T][FF];
+        float* hidden[T];
+        for (int t = 0; t < T; ++t) hidden[t] = ff[t];
+        cpu::native_gu_rows(f, job.blob, job.nact, T, hidden, 0, FF);
+        for (int t = 0; t < T; ++t) {
+            alignas(64) uint8_t hq[cpu::kNativeHBytes];
+            cpu::native_quant_h(f, ff[t], hq);
+            const void* q = hq;
+            float* y = got[t];
+            cpu::native_down_rows(f, job.blob, &q, 1, &y, 0, H);
+            if (std::memcmp(got[t], ref[t], sizeof(ref[t]))) return 1;
+            if (!relu2_reference::apply(weights.data(), ff[t], ref[t])) return 1;
+            if (!std::memcmp(got[t], ref[t], sizeof(ref[t]))) return 1;
+        }
+    }
     Placement work;
     work.host.push_back(blob->data + kPlane);
     pool.idle_start(Placement::run, &work, 1);
@@ -315,12 +384,40 @@ int check_sectors(bool bench) {
         std::vector<uint8_t> weights(kPlane);
         std::mt19937 rng(123);
         for (size_t i = 0; i < kPlane; ++i) weights[i] = i % 17 ? (uint8_t) rng() : (uint8_t) (118 + rng() % 8);
-        if (check_sector_pool(weights)) return 1;
+        if (check_landing(weights) || check_sector_pool(weights, 8.f) || check_sector_pool(weights, 16.f)) return 1;
         std::memcpy(packed->data, weights.data(), kPlane);
         if (!arrange(packed->data)) return 1;
         std::vector<float> w(n), x(n), out(rows);
         std::vector<uint8_t> input(ggml_row_size(GGML_TYPE_Q8_0, n));
         Plan plan;
+        // Reuse the same plan across signed zero, ties, underflow, invalid values and partial tiles.
+        const float cut = 255.f * 0x1p-23f;
+        const float inf = std::numeric_limits<float>::infinity();
+        for (float bad : {-1.f, -std::numeric_limits<float>::denorm_min(), std::nextafter(256.f, inf),
+                          inf, -inf, std::numeric_limits<float>::quiet_NaN()}) {
+            std::fill(x.begin(), x.end(), 256.f);
+            x.back() = bad;
+            plan.valid = true;
+            if (prepare_relu2(x.data(), plan) || plan.valid) return 1;
+        }
+        std::fill(x.begin(), x.end(), -0.f);
+        x[0] = 127.5f;
+        x[1] = 128.5f;
+        x[2] = 254.5f;
+        x[3] = 255.f;
+        x[63] = std::nextafter(cut, 0.f);
+        x[64] = cut;
+        x[96] = 127.f * 0x1p-25f;
+        x.back() = 256.f;
+        if (!prepare_relu2(x.data(), plan) || !plan.valid || plan.terms[0][0][0].input != 0xfffe8080u) return 1;
+        std::vector<float> sector_ref(rows);
+        if (!relu2_reference::apply(weights.data(), x.data(), sector_ref.data())) return 1;
+        std::fill(out.begin(), out.end(), -12345.f);
+        apply(packed->data, plan, out.data(), 1, 65);
+        if (out[0] != -12345.f || out[65] != -12345.f) return 1;
+        apply(packed->data, plan, out.data(), 0, 1);
+        apply(packed->data, plan, out.data(), 65, rows);
+        if (std::memcmp(out.data(), sector_ref.data(), rows * sizeof(float))) return 1;
         double max_abs = 0, max_rel = 0;
         const auto* dot = ggml_get_type_traits_cpu(GGML_TYPE_MXFP4);
         for (int sparsity : {0, 50, 82, 95, 100}) {

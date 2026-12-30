@@ -49,6 +49,7 @@ class _DummySolo(EngineSolo):
         self.info = {}
         self.last = None
         self.progress = None
+        self._tl = threading.local()
 
     def alive(self):
         return True
@@ -150,6 +151,67 @@ class TestSseBurstDrain(unittest.TestCase):
         self.assertFalse(eng.has_buffered_token())
         q.put("DONE 1 1 1.0 1.0 stop\n")
         gen.close()
+
+    def test_singleton_skips_speculative_queue_read(self):
+        class Tracked(queue.SimpleQueue):
+            def get_nowait(self):
+                raise AssertionError("nothing else was ready")
+
+        q = Tracked()
+        q.put("T 65")
+        eng = _DummySolo(q)
+        gen = eng.generate([1], 16, {}, threading.Event())
+        self.assertEqual(next(gen), 65)
+        self.assertFalse(eng.has_buffered_token())
+        q.put("DONE")
+        self.assertEqual(list(gen), [])
+
+    def test_bursts_are_bounded_and_cancel_clears_the_hint(self):
+        for cancel_after in (None, 3):
+            q = queue.SimpleQueue()
+            for i in range(129):
+                q.put(f"T {i}")
+            q.put("DONE")
+            eng = _DummySolo(q)
+            cancel = threading.Event()
+            got, tails = [], []
+            for t in eng.generate([1], 129, {}, cancel):
+                got.append(t)
+                if not eng.has_buffered_token():
+                    tails.append(len(got))
+                if len(got) == cancel_after:
+                    cancel.set()
+            self.assertEqual(got, list(range(cancel_after or 129)))
+            self.assertEqual(tails, [] if cancel_after else [64, 128, 129])
+            self.assertFalse(eng.has_buffered_token())
+            self.assertEqual(eng.last, {"finish": "stop"})
+
+    def test_control_id_does_not_trim_prior_text(self):
+        from serve.models.mistral5 import Mistral5, Mistral5Template
+
+        tok = self._make_think_tok()
+        seq = tok.encode('Here\n[TOOL_CALLS]ping[ARGS]{"arg":1}</s>', parse_special=True)
+        for groups in ([seq], [[t] for t in seq]):
+            eng = _BurstMockEngine(tok, seq, groups)
+            eng.eos_ids = lambda: {304}
+            svc = Service(eng, tok, Mistral5Template(), dialect=Mistral5())
+            evs = [v for k, v in svc.run([1], False, [{"name": "ping"}], 64, {}, threading.Event()) if k == "event"]
+            self.assertEqual("".join(e.text for e in evs if e.kind == "content"), "Here\n")
+            self.assertEqual([e.call.name for e in evs if e.kind == "tool_call"], ["ping"])
+
+    def test_split_utf8_and_stop_boundaries_match_single_delivery(self):
+        class Incremental(ByteTokenizer):
+            def token_bytes(self, t):
+                return bytes([t])
+
+        for tok in (ByteTokenizer(), Incremental()):
+            seq = tok.encode("café 🎄 雪 STOP rest")
+            for width in (1, 2, 3, 4, 7, 16, 64):
+                groups = [seq[i:i+width] for i in range(0, len(seq), width)]
+                eng = _BurstMockEngine(tok, seq, groups)
+                svc = Service(eng, tok, ChatTemplate.from_file(ROOT / "serve/chat_template.jinja"))
+                evs = [v for k, v in svc.run([1], False, [], 64, {"stop": ["STOP"]}, threading.Event()) if k == "event"]
+                self.assertEqual("".join(e.text for e in evs if e.kind == "content"), "café 🎄 雪 ")
 
     def test_service_coalesces_burst_into_single_content_event(self):
         tok = ByteTokenizer()
@@ -465,6 +527,16 @@ class TestSseBurstDrain(unittest.TestCase):
         got = [int(t) for t in eng.generate([1], 16, {}, threading.Event())]
         self.assertEqual(got, [65, 66])
         self.assertGreaterEqual(len(calls), 2)
+
+    def test_engine_solo_stops_at_progress_and_preserves_order(self):
+        q = queue.SimpleQueue()
+        for line in ("T 65", "T 66", "PP 0 0", "T 67", "DONE 3 3 1.0 1.0 stop"):
+            q.put(line)
+        eng = _DummySolo(q)
+        eng._note_read = lambda fields: None
+        got = [(t, eng.has_buffered_token()) for t in eng.generate([1], 16, {}, threading.Event())]
+        self.assertEqual(got, [(65, True), (66, False), (None, False), (67, False)])
+        self.assertEqual(eng.last, {"finish": "stop"})
 
     def test_custom_control_mark_flushes_burst(self):
         mark = "\U000F2000"

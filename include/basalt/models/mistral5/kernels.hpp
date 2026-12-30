@@ -18,7 +18,9 @@ struct TpSync;
 
 namespace basalt::models::mistral5 {
 
-constexpr int kRows = 16;            ///< rows of a decode window
+constexpr int kRows = 16;            ///< ordinary window and per-session batch stride
+constexpr int kSoloRows = 2 * kRows; ///< a single session can use both record regions for one long window
+static_assert(kSoloRows <= 32);      // host and device pick buffers
 constexpr int kBatchCap = 128;       ///< rows of a batch window (every running slot's window side by side) at most
 constexpr int kStreams = 3;          ///< residual streams
 constexpr int kSdsaHeadDim = 256;    ///< the sparse attention's head width (keys and values)
@@ -55,6 +57,19 @@ struct StreamRead {
 void stream_step(float* streams, const float* update, const float* update2, const float* write, const float* retain,
                  float max_forget, const StreamRead* reads, int n_reads, float eps, int rows, int width, void* stream);
 
+/// Resolve the packed SDSA router before the first expert transfer so the transfer can overlap the dense prefix.
+void prepare_sdsa_route();
+
+/// A full-width prompt router and mixer. The first output holds high and
+/// low BF16 planes, the second holds a BF16 plane followed by MXFP8 for
+/// GDP and stays FP32 for sparse attention.
+void stream_route(float* streams, const float* update, const float* update2, const float* write, const float* retain,
+                  float max_forget, const StreamRead* reads, float eps, int rows, bool gdp, void* stream);
+/// One 3072-wide prompt read with a feed-forward consumer. The destination
+/// holds rows * (3072 + 96) MXFP8 bytes. The residual streams stay FP32.
+void stream_feed(float* streams, const float* update, const float* update2, const float* write, const float* retain,
+                 float max_forget, const float* logit, const float* norm, float eps, int rows, void* planes, void* stream);
+
 // ---- glue -------------------------------------------------------------------------------------------------------------
 
 /// y = relu(cap tanh(x / cap))^2 over n values (the squared ReLU of the dense MLP and the shared expert).
@@ -83,6 +98,10 @@ void bf16_lo(const float* x, uint16_t* hi_lo, int64_t n, void* stream);
 void mtp_concat(const float* e, const float* h, const float* we, const float* wh, float eps, int rows, int width,
                 float* out, void* stream);
 
+/// Fused stable on-card plan and latent quantization. 1-32 rows, 10 routes per row, 512 experts, width 768.
+void moe_plan_q8(const int32_t* ids, int rows, const unsigned long long* tab, const float* lat, void* q8,
+                 unsigned long long* ptr, int32_t* start, int32_t* ng, int32_t* dst, int32_t* tok, void* stream);
+
 // ---- the experts off the card: a decode window's hand-off to the host through mapped memory
 
 /// The hand-off's words (mapped host memory): `ring` is 1 | layer << 8 | rows << 16 once a layer's rows and choices are
@@ -94,7 +113,7 @@ struct MoeBell {
     alignas(64) uint32_t done;
     uint32_t abort;
 };
-constexpr int kMoePairs = kRows * 16;   ///< a session window's (row, slot) pairs at most (a batch window's: rows x 16)
+constexpr int kMoePairs = kSoloRows * 16;   ///< a session window's (row, slot) pairs at most (a batch window's: rows x 16)
 constexpr int kPeerRowsBase = 64;            ///< rows of a window the card-to-card exchange always takes
 constexpr int kPeerRows = 128;               ///< the most it takes, when the batch windows are that wide (a wider window uses the host)
 constexpr int kPeerPairs = kPeerRows * 16;   ///< its (row, slot) pairs at most
@@ -167,10 +186,11 @@ void moe_ring(const int32_t* ids, int rows, int k, const unsigned long long* tab
 void moe_merge(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* host_rows, float* out,
                int width, MoeBell* bell, const uint32_t* seq, void* stream, const void* warm = nullptr,
                size_t warm_bytes = 0, const PeerLink& link = PeerLink{});
-/// Fused on-card expert plan (k=10, 512 experts, rows <= 32) and latent q8_1 quantization (width 768), bit-identical
-/// to native_quantize_q8_1 followed by moe_plan.
-void moe_plan_q8(const int32_t* ids, int rows, const unsigned long long* tab, const float* lat, void* q8,
-                 unsigned long long* ptr, int32_t* start, int32_t* ng, int32_t* dst, int32_t* tok, void* stream);
+/// Single-card equivalent of moe_merge followed by latent_combine for ten 768-wide expert rows per token.
+/// Only the normalized result is written. The card rows and the mapped host replies are inputs.
+void moe_merge_combine(const int32_t* ids, const float* weights, int rows, const unsigned long long* tab,
+                       const float* host_rows, const float* card_rows, const float* norm, float eps, float* out,
+                       MoeBell* bell, const uint32_t* seq, void* stream, const void* warm = nullptr, size_t warm_bytes = 0);
 
 // ---- the gated DeltaProduct ---------------------------------------------------------------------------------------------
 
@@ -205,6 +225,7 @@ void gdp_conv_commit(const float* in, int64_t ld, int64_t in_stride, float* stat
 void gdp_prep(float* conv, float* ab, int64_t ld_ab, const float* a_log, const float* dt_bias, int rows, const GdpShape& s,
               void* stream);
 /// gdp_conv (with `in_copy`) and gdp_prep of the rows in one launch, the same bits.
+/// On a window replay, a null ab omits the decay work whose output is already saved.
 void gdp_conv_prep(const float* proj, int64_t ld, const float* w, const float* state, int rows, const GdpShape& s,
                    float* out, float* in_copy, float* ab, int64_t ld_ab, const float* a_log, const float* dt_bias,
                    void* stream);
@@ -224,6 +245,9 @@ void gdp_commit(const float* conv, const float* ab, float* state, int layers, in
 /// pair order (0,1), (0,2) .. (n-2,n-1)) and k_j . q of the prepared rows in `conv` (`ld` apart), in 16 floats at
 /// ab + r * ld_ab + heads * (1 + n) + h * rec_n (ld_ab at least heads * (1 + n + rec_n), a multiple of 4).
 void gdp_gram(const float* conv, int64_t ld, float* ab, int64_t ld_ab, int rows, const GdpShape& s, void* stream);
+/// Prepare the convolution and scan records together for an unscored prompt and commit its raw history.
+void gdp_prepare_prompt(const float* proj, int64_t ld, const float* w, float* state, int rows, const GdpShape& s,
+                        float* conv, float* ab, int64_t ld_ab, const float* a_log, const float* dt_bias, void* stream);
 /// gdp_scan of a prompt slice from the inner products gdp_gram wrote: the same recurrence, each row's dots with the state
 /// reduced together in one pass and the steps' coupling from the inner products, so a row costs one reduction chain rather
 /// than one a step (the sums associate differently from gdp_scan's).
@@ -257,6 +281,10 @@ enum class GdpCodes { Q8_1, MXFP8 };
 /// apart. Write y as q8_1 blocks or MXFP8 planes in `codes`, and optionally the unrounded floats in `y`.
 void gdp_gate_norm(const float* x, const float* gate, int64_t ld, const float* w, float eps, int rows, const GdpShape& s,
                    float* y, void* codes, GdpCodes format, void* stream);
+/// Fused projection and four-tap preparation on 2-4 full Nano rows. The unquantized input has 3072 columns, proj
+/// has 18432, w_ab has 96 rows. The AB dot products keep the native BF16 tree and the recurrence reads the usual records.
+void gdp_window_prep(const float* proj, const float* history, const float* weights, const float* x, const uint16_t* w_ab,
+                     const float* a_log, const float* dt, int rows, float* conv, float* rec, float* ab, void* stream);
 
 // ---- the sparse MQA ---------------------------------------------------------------------------------------------------
 
@@ -292,9 +320,12 @@ void kv_store(const float* k, const float* v, int64_t ld, const int32_t* pos, in
 /// q (rows of `heads` x kIdxDim, from the q product) rounded per (row, head) to E4M3 with a power-of-two scale into qf
 /// [rows][heads][kIdxDim] (the codes' values), and the head weights qw[r][h] = kw[r][kIdxDim + h] * scale(r, h) *
 /// head_scale. kw rows `ld_kw` apart.
+/// Fragments pair the four heads of one to four rows. Use the same layout at preparation and scoring.
 void idx_prepare(const float* q, const float* kw, int64_t ld_kw, const float* k_norm, const float* k_bias, float eps,
                  const int32_t* pos, int rows, int heads, float head_scale, const SdsaCache& c, float* qf, float* qw,
-                 void* stream);
+                 void* stream, bool fragments = false);
+/// Gather the indexer keys and their scales without changing their representation.
+void idx_gather(const SdsaCache& c, int count, uint8_t* dest, void* stream);
 /// Bytes of key panels for `count` cached indexer rows (128-key tiles, 4224 uint32_t words per tile).
 constexpr size_t idx_panel_key_bytes(int count) {
     return count > 0 ? (size_t) ((count + 127) / 128) * 4224u * sizeof(uint32_t) : 0u;
@@ -329,14 +360,19 @@ void idx_topk_kchunk(const float* scores, int64_t ld, const int32_t* pos, int ro
 void idx_topk_kchunk_merge(const int32_t* pos, int rows, int top_k, int k_chunk, int chunks, int32_t* sel,
                            void* scratch, void* stream);
 /// Select 2,048 positions per four-head query in ascending order. The rows are consecutive and end at live - 1.
-/// Screen 128 rows in the 512K and 1M buckets or 32 rows in 1M. Requires 32 * ld score floats, rows * 2048
+/// Screen 128 rows in 512K or 1M, or 32 rows in 1M. SM120 with 170 SMs also accepts
+/// 32 or 128 rows in 256K. Requires 32 * ld score floats, rows * 2048
 /// selected positions and idx_topk_scratch_bytes(32, 2048, ld) bytes of scratch. False requests ordinary selection.
 bool idx_panel_select(const float* queries, const float* qw, const int32_t* pos, const uint32_t* keys, int rows,
                       int live, float* scores, int ld, int32_t* sel, void* scratch, void* stream);
+/// Exactly 32 prompt rows, four heads, score stride max_keys. Requires 16 KiB of separate query scratch.
+void idx_scores_packed(const float* qf, const float* qw, const int32_t* pos, int top_k, const SdsaCache& c,
+                       int64_t max_keys, float* scores, float* packed, void* stream);
 /// Each row's scores over keys 0..pos[r]: sum_h qw[r][h] relu(qf[r][h] . key) * key scale, into scores [rows][ld].
 /// Only rows whose pos[r] + 1 exceeds top_k are scored. `max_keys` bounds pos[r] + 1 (the grid).
+/// Fragments pair the four heads of one to four rows. Use the same layout at preparation and scoring.
 void idx_scores(const float* qf, const float* qw, const int32_t* pos, int rows, int heads, int top_k, const SdsaCache& c,
-                int64_t max_keys, float* scores, int64_t ld, void* stream);
+                int64_t max_keys, float* scores, int64_t ld, void* stream, bool fragments = false);
 /// Each scored row's top_k keys (the larger score first; the lower position wins a tie) into sel [rows][top_k], in
 /// position order; a row with at most top_k keys takes keys 0..pos[r]. `max_keys` bounds pos[r] + 1. A long row among few
 /// is selected over several blocks, with the same result as one block.
@@ -379,24 +415,49 @@ void sdsa_attend_rows(const float* q, int64_t ld_q, const int32_t* pos, const in
 
 // ---- [vision] the image encoder's glue (its products run on cuBLAS). Rows are patches in raster order of the patch grid.
 
+constexpr int kVisionHeadDim = 128;
+
+/// Stage a validated group of BF16 matrix coefficients as scaled FP16 in place.
+/// The host supplies the binary shift from the peak of these same coefficients.
+void v_stage_weights(uint16_t* w, uint64_t count, int shift, void* stream);
+
 /// The planar picture [3][gy * patch][gx * patch] as patch rows [gy * gx][3 * patch * patch] (channel, row, column).
 void v_patches(const float* planar, int gx, int gy, int patch, float* out, void* stream);
 /// rms(x[r]) * w (eps) rounded to BF16: x [rows][n] fp32, out [rows][n] BF16 (as uint16_t).
 void v_rms_bf16(const float* x, const float* w, int rows, int n, float eps, uint16_t* out, void* stream);
+/// FP32 (sin, cos) pairs [positions][kVisionHeadDim / 2][2], aligned to 8 bytes. Cover both patch
+/// grid axes of every picture sharing the table. The encoder reuses it across all layers.
+void v_rope_table(float* table, int positions, float theta, void* stream);
 /// The fused q|k|v product [rows][3 * heads * hd] to BF16 q, k, v [rows][heads * hd], q and k rotated by the 2D rotary
 /// table: a row at grid (y, x) of a grid `gx` wide turns pair i (values 2i, 2i + 1) of a head by y * f(2i) when
 /// i < hd / 4, else by x * f(2(i - hd / 4) + 1), f(m) = theta^(-2m / hd).
+/// A supplied table requires hd = kVisionHeadDim. Without one, evaluate the same angles directly.
 void v_qkv_rope(const float* qkv, int rows, int gx, int heads, int hd, float theta, uint16_t* q, uint16_t* k, uint16_t* v,
-                void* stream);
+                void* stream, const float* table = nullptr);
 /// Softmax of each of `rows` rows of n fp32 scores to BF16 probabilities.
 void v_softmax_bf16(const float* s, int64_t rows, int n, uint16_t* p, void* stream);
 /// silu(gu[r][0..f)) * gu[r][f..2f) to BF16 [rows][f].
 void v_swiglu(const float* gu, int rows, int f, uint16_t* out, void* stream);
-/// The 2x2 merge's input: rows [gy * gx][w] (BF16) to [(gy / 2) * (gx / 2)][w * 4], a merged row holding each channel's
-/// four patches (dy, dx) in order, as F.unfold lays them.
+/// The 2x2 merge's input: BF16 or FP16 rows [gy * gx][w] to [(gy / 2) * (gx / 2)][w * 4]. Each row holds
+/// each channel's four patches (dy, dx) in order, as F.unfold lays them.
 void v_unfold2(const uint16_t* x, int gx, int gy, int w, uint16_t* out, void* stream);
 /// gelu (tanh form) of fp32 rows to BF16.
 void v_gelu_bf16(const float* x, int64_t count, uint16_t* out, void* stream);
+
+/// rms(x[r]) * w (eps) rounded to FP16: x [rows][n] fp32, out [rows][n] FP16 (as uint16_t).
+void v_rms_f16(const float* x, const float* w, int rows, int n, float eps, uint16_t* out, void* stream);
+/// The same 2D rotations as v_qkv_rope, with hd = kVisionHeadDim and FP16 outputs [heads][rows][hd].
+void v_qkv_rope_f16(const float* qkv, int rows, int gx, int heads, float theta, uint16_t* q, uint16_t* k, uint16_t* v,
+                    void* stream, const float* table = nullptr);
+/// Non-causal attention on the head-major FP16 rows. Output is [end - begin][heads][kVisionHeadDim], FP16.
+void v_attention(const uint16_t* q, const uint16_t* k, const uint16_t* v, uint16_t* out, int n, int heads, int begin,
+                 int end, void* stream);
+// Leave headroom in the FP16 activation. The FP32 down projection restores this factor.
+inline constexpr float kVisionSwiGluDivisor = 16.f;
+/// silu(gu[r][0..f)) * gu[r][f..2f) / kVisionSwiGluDivisor to FP16 [rows][f].
+void v_swiglu_f16(const float* gu, int rows, int f, uint16_t* out, void* stream);
+/// gelu (tanh form) of fp32 rows to FP16.
+void v_gelu_f16(const float* x, int64_t count, uint16_t* out, void* stream);
 
 // ---- 2-GPU tensor parallelism (src/models/mistral5/kernels/tp_ops.cu, prefill_tp2_ops.cu, gdp_scan_tc.cu) -------------
 

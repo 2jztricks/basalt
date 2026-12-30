@@ -17,6 +17,7 @@
 #include "basalt/log.hpp"
 #include "basalt/models/vram_reserve.hpp"
 #include "basalt/platform/file.hpp"
+#include "basalt/platform/memory.hpp"
 #include "basalt/platform/process.hpp"
 #include "basalt/program/flag_rules.hpp"
 #include "basalt/spec/draft_vocab.hpp"
@@ -206,10 +207,12 @@ model::Result Mistral5Model::plan_tp2(const model::LoadRequest& req, core::LoadP
     if (req.sessions > 1) return fail("--gpu-mode tensor supports --max-running 1 only");
     if (req.vision) {
         if (!g.vision) return fail("--vision: the pack has no image encoder");
-        if (!vis_.stage(pack_, fd_, err)) return fail("vision: " + err);
+        if (!vis_.stage(pack_, fd_, req.vision_stream, err, platform::ram_reserve())) return fail("vision: " + err);
         basalt::log::info("basalt mistral5",
-                          "image encoder (tp2): %.2f GiB staged in page-locked RAM, a picture takes %.2f GiB of GPU 0 while read",
-                          (double) vis_.weights_bytes() / (double) kGiB, (double) ImageEncoder::region_bytes(g) / (double) kGiB);
+                          "image encoder (tp2): %.2f GiB %s, a picture takes %.2f GiB of GPU 0 while read",
+                          (double) vis_.weights_bytes() / (double) kGiB,
+                          req.vision_stream ? "streamed from the model file" : "staged in page-locked RAM",
+                          (double) vis_.region_bytes() / (double) kGiB);
     }
     const int64_t want = req.max_context > 0 ? req.max_context : kDefaultContext;
     if (want < 1024 || (g.context_length > 0 && want > g.context_length))
@@ -440,10 +443,8 @@ model::Result Mistral5Model::plan_tp2(const model::LoadRequest& req, core::LoadP
     kv_pool_[1].pool.set_budget(cells + slot_fixed + (4ull << 20));
     const uint64_t logits_r0 = (uint64_t) verify_rows_ * (uint64_t) (V % 256 ? V : V + V / 2) * 4;   // striped: + r0_logits_
     const uint64_t logits_r1 = (uint64_t) verify_rows_ * (uint64_t) (V / 2) * 4;
-    const uint64_t scratch_b0 = batch_bytes(local_geo_, 0, verify_rows_, want, /*need_lp=*/true, /*need_draft_screen=*/true,
-                                            /*need_draft_logits=*/false);
-    const uint64_t scratch_b1 = batch_bytes(local_geo_, 0, verify_rows_, want, /*need_lp=*/false, /*need_draft_screen=*/true,
-                                            /*need_draft_logits=*/false);
+    const uint64_t scratch_b0 = batch_bytes(local_geo_, 0, verify_rows_, want, /*need_lp=*/true, /*tensor=*/true);
+    const uint64_t scratch_b1 = batch_bytes(local_geo_, 0, verify_rows_, want, /*need_lp=*/false, /*tensor=*/true);
     const uint64_t vhead_scr_b = (vproxy_[0] && vproxy_[1]) ? (uint64_t) bk::mx_vhead_scratch_bytes() : 0;
     const uint64_t need0 = cells + slot_fixed + logits_r0 + scratch_b0 + vhead_scr_b + kTpModuleRoom;
     const uint64_t need1 = cells + slot_fixed + logits_r1 + scratch_b1 + vhead_scr_b + kTpModuleRoom;
@@ -533,7 +534,7 @@ bool Mistral5Model::shared_init_tp2(std::string& err) {
         batch_[r] = std::make_unique<BatchScratch>();
         bk::moe_plan_warm(pack_.geo.n_expert);
         return batch_init(*batch_[r], local_geo_, 0, verify_rows_, ctx_, 1, mtp_, er, /*need_lp=*/r == 0,
-                          /*need_draft_screen=*/true, /*need_draft_logits=*/false);
+                          /*tensor=*/true);
     };
     tp_worker_->run_pair([&] { ok0 = init_rank(0, e0); }, [&] { ok1 = init_rank(1, e1); });
     if (!ok0 || !ok1) {

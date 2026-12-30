@@ -48,6 +48,10 @@ struct Dense {
             if (missing.empty()) missing = name;
             return;
         }
+        if (t->bytes > UINT64_MAX - 255 || bytes > UINT64_MAX - ((t->bytes + 255) & ~uint64_t(255))) {
+            if (missing.empty()) missing = name + " (dense size overflow)";
+            return;
+        }
         bytes += (t->bytes + 255) & ~uint64_t(255);
     }
     void ports(const std::string& b, const char* port) {
@@ -202,7 +206,7 @@ void plan_tensor(const model::MemoryAsk& ask, const Pack& pk, model::MemoryPlan&
     const uint64_t cells = cell_bytes(lg, kv, mtp) * (uint64_t) want + (4ull << 20);
     const uint64_t slot_fixed = tp_slot_bytes(lg, mtp, vr);
     const uint64_t logits[2] = {(uint64_t) vr * (uint64_t) (V + V / 2) * 4, (uint64_t) vr * (uint64_t) (V / 2) * 4};
-    const uint64_t scratch[2] = {batch_bytes(lg, 0, vr, want, true, true, false), batch_bytes(lg, 0, vr, want, false, true, false)};
+    const uint64_t scratch[2] = {batch_bytes(lg, 0, vr, want, true, true), batch_bytes(lg, 0, vr, want, false, true)};
     const uint64_t vhead_scr = vhead ? (uint64_t) basalt::kernels::mx_vhead_scratch_bytes() : 0;
     const int def_reserve = models::default_vram_reserve_mib(models::kMistral5Reserve, 2);
     const program::VramReserve reserve = program::resolve_vram_reserve(req.vram_reserve_given, req.vram_reserve_mib, def_reserve, 0);
@@ -255,7 +259,7 @@ void plan_tensor(const model::MemoryAsk& ask, const Pack& pk, model::MemoryPlan&
     const bool have_hm = platform::host_available_memory(hm);
     const uint64_t pin = have_hm ? hm.pinnable : ask.host_available;
     // plan_tp2 stages the encoder before opening the expert store. The dry run has not paid for it yet.
-    if (req.vision && g.vision)
+    if (req.vision && g.vision && !req.vision_stream)
         p.host.pinned += have_hm ? ImageEncoder::staged_bytes(g, hm, platform::ram_reserve())
                                  : ImageEncoder::staged_bytes_ring(g);
     const bool store_mtp = layers == g.n_moe + 1;
@@ -418,7 +422,7 @@ void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
     if (req.vision) {
         if (!g.vision) {
             p.why = "mistral5: --vision: the pack has no image encoder";
-        } else {
+        } else if (!req.vision_stream) {
             platform::HostMemory vis_hm;
             const bool have_hm = platform::host_available_memory(vis_hm);
             p.host.pinned += have_hm ? ImageEncoder::staged_bytes(g, vis_hm, platform::ram_reserve())
@@ -493,7 +497,7 @@ void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
         const uint64_t spare = fit.main > 0 ? fit.one_each_ram : 0;
         if (routed_room_opens(core::ram_tier_room(hm, t.ram_reserve, true, core::plan_reserve(t.ram_reserve) - t.ram_reserve),
                               p.host.total() + spare, room)) {
-            p.host.pinned += room.pinned();
+            p.host.pinned += room.allocated_pins(sz.slots);
             p.host.pageable += room.pageable;
         }
     }

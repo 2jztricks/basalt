@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Build from the checkout containing this file, independent of the caller's directory.
+set -euo pipefail
+cd -- "$(dirname -- "$(realpath -- "$0")")"
+exec python3 -IB tools/nano-5090/build.py "$@"

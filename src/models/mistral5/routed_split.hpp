@@ -14,6 +14,9 @@ namespace basalt::models::mistral5 {
 inline constexpr int kRoutedRows = 16384;
 /// The pool's rows of a layer that have page-locked room at once. A layer that leaves the pool more takes them in turns.
 inline constexpr int kRoutedPoolRows = 32768;
+/// In a single session the output buffer also holds one latent chunk before the pool starts.
+static_assert(kRoutedPoolRows >= kRoutedRows);
+inline constexpr size_t routed_latent_offset(int width) { return (size_t) (kRoutedPoolRows - kRoutedRows) * width; }
 
 /// The bytes between two latent rows as the pool reads them: 8-bit values with an eighth of scales and sums, to whole 64.
 inline size_t routed_act_stride(int n_latent) { return ((size_t) n_latent + (size_t) n_latent / 8 + 63) / 64 * 64; }
@@ -25,7 +28,10 @@ struct RoutedRoom {
     uint64_t table = 0;      ///< [2][experts] addresses
     uint64_t pool = 0;       ///< [kRoutedPoolRows][latent] FP32
     uint64_t pageable = 0;   ///< [rows] activations as the pool reads them
+    // Preserve the original admission and pin budget. Report the actual allocation separately.
     uint64_t pinned() const { return 2 * choices + latent + table + pool; }
+    bool share_latent(int slots) const { return slots == 1 && latent && latent <= pool; }
+    uint64_t allocated_pins(int slots) const { return pinned() - (share_latent(slots) ? latent : 0); }
 };
 
 inline RoutedRoom routed_room(int experts, int used, int latent) {
@@ -57,6 +63,26 @@ struct RoutedSplit {
     int pool_rows = 0;       ///< the rows of the others, the CPU pool's
     double pool_units = 0;   ///< their work, in full jobs
 };
+
+struct RoutedPrices {
+    double copy, job;
+};
+
+/// Timing jitter can move an expert between CPU and GPU and change rounding for later tokens.
+/// For comparable costs, group the link's share of equal work into sixteenths. At a band's
+/// midpoint the share changes by at most 1/32. Integer ratios give the same boundary across
+/// layers within a band. Keep the original times for measuring the cost of the selected split.
+inline RoutedPrices routed_prices(bool stable, double copy, double job) {
+    if (stable && copy > 0 && job > 0 && copy != job) {
+        const double share = job / (copy + job);
+        if (share >= 0.25 && share <= 0.75) {
+            const double small = std::min(job, copy) / (copy + job);
+            const double part = 2 * std::min(7.0, std::floor(16 * small)) + 1;
+            return job < copy ? RoutedPrices{32 - part, part} : RoutedPrices{part, 32 - part};
+        }
+    }
+    return {copy, job};
+}
 
 /// The work of `rows` rows of one expert in full jobs of `job_rows` rows. A job reads the expert's weights once: half its cost is
 /// that read, half goes with its rows.

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from serve.api.grammar import tool_grammar_enabled
 from serve.engine.errors import EngineStarting, ModelBusy
+from serve.engine.vision_debug import ImageDetailError, check_area, reporting
 from serve.frontend import (EFFORT_TIERS, VIDEO_SAMPLING, ToolsWithDeferred, effort_kwargs, forced_call, images_of,
                             mark_think_literals, media_of, unmark_think_literals)
 from serve.prompt import CTX_SLACK, PromptText, log_shortening, overflow_error, replace_surrogates, room_error
@@ -165,6 +166,10 @@ class ServicePrompt:
         prompt is tokenized whole.
         A reply the request has begun (continued_reply) follows the reply's header as plain text, tokenized afresh from
         its start as the model's own reply would be: the model goes on writing it."""
+        prompt, plain, cuts = self._render_segments(messages, tools, kwargs)
+        return replace_surrogates(prompt), plain, cuts
+
+    def _render_segments(self, messages, tools, kwargs) -> tuple[str, list, list]:
         messages, lead = continued_reply(messages, self.thinking_on(kwargs))
         disabled = isinstance(tools, _DisabledTools)
         if disabled:
@@ -184,9 +189,9 @@ class ServicePrompt:
             prompt, plain = unmark_think_literals(prompt, self.literals) if changed else (prompt, [])
             cuts = []
         if not lead:
-            return replace_surrogates(prompt), plain, cuts
+            return prompt, plain, cuts
         start = len(prompt)
-        return (replace_surrogates(prompt + lead), list(plain) + [(start, start + len(lead))],
+        return (prompt + lead, list(plain) + [(start, start + len(lead))],
                 list(cuts) + ([start] if start else []))
 
     def thinking_on(self, kwargs: dict, force=None) -> bool:
@@ -310,7 +315,8 @@ class ServicePrompt:
     def _prepare_text(self, messages, tools, kwargs, max_new, force):
         """The text path: the engine tokenizes, so the server sends the rendered prompt as it is and settles the
         answer cap with the engine (clip: cut to the room the context leaves)."""
-        text, plain, cuts = self.render_text(messages, tools, kwargs)
+        # PromptText handles any surrogates when it measures the wire payload.
+        text, plain, cuts = self._render_segments(messages, tools, kwargs)
         tail = self.dialect.nothink_lead + force if force and kwargs.get("enable_thinking", True) is False else ""
         ctx = self.engine.max_context
         if ctx <= 0:
@@ -367,6 +373,8 @@ class ServicePrompt:
         if media:
             try:
                 results, ms = self._encode_media(media, images, videos, image_access)
+            except ImageDetailError:
+                raise  # An explicit detail floor also protects earlier images from silent omission.
             except ValueError as e:                     # a refused image or video: the client gets the 400
                 kept = self._without_unreadable(messages, image_access) if retry else None
                 if kept is None:
@@ -579,6 +587,9 @@ class ServicePrompt:
                 print(line, flush=True)
         return now
 
+    def _minimum_image_area(self):
+        return getattr(getattr(self, "request_ctx", None), "min_image_area", 0)
+
     def _without_unreadable(self, messages, image_access) -> list | None:
         """The conversation with each earlier picture or video that cannot be read on its own replaced by a note; None
         when there is none. Clients resend the whole conversation every turn, so one that does not read (a file gone, a
@@ -604,7 +615,8 @@ class ServicePrompt:
                 e = refusal_of[key]
                 if e is None:
                     continue
-                if str(e).startswith(POLICY):
+                # A different media failure can send the batch here before the canvas check.
+                if str(e).startswith(POLICY) or (item["type"] == "image" and self._minimum_image_area()):
                     return None
                 why = e.log_line if isinstance(e, ImageRefused) else e
                 what, note = ("picture", OMITTED_IMAGE) if item["type"] == "image" else ("video", OMITTED_VIDEO)
@@ -631,10 +643,17 @@ class ServicePrompt:
         (self.embeddings.path); per item its result (an image's token count, a video's VideoRows), and the ms the
         encode took. A refusal is raised for the caller to log."""
         from serve import service
-        if service.DEBUG and images:
-            from serve.engine.vision_debug import reporting
-            with reporting(len(images)):
-                return self._encode_items(media, images, videos, image_access)
+        minimum = self._minimum_image_area()
+        if images and (service.DEBUG or minimum):
+            with reporting(len(images), verbose=service.DEBUG) as report:
+                result = self._encode_items(media, images, videos, image_access)
+            if minimum:
+                try:
+                    check_area(report, len(images), minimum)
+                except ImageDetailError:
+                    self.drop_embeddings()
+                    raise
+            return result
         return self._encode_items(media, images, videos, image_access)
 
     def _encode_items(self, media, images, videos, image_access):

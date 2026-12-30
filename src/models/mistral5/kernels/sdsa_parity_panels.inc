@@ -458,10 +458,29 @@ void test_idx_panel_shape(cudaStream_t st, bool bench, int rows, int ld) {
     constexpr int heads = 4, k = 2048;
     auto* keys = zeros<uint32_t>(size_t(ld) * kIdxRowBytes / 4);
     auto* queries = zeros<float>(rows * kIdxDim);
-    auto* scores = zeros<float>(size_t(32) * ld);
-    auto* sel = zeros<int32_t>(rows * k);
+    constexpr size_t margin = 256;
+    const size_t score_bytes = size_t(32) * ld * sizeof(float);
+    const size_t sel_bytes = size_t(rows) * k * sizeof(int32_t);
     const size_t scratch_bytes = idx_topk_scratch_bytes(32, k, ld);
-    auto* scratch = zeros<uint8_t>(scratch_bytes);
+    auto* score_mem = zeros<uint8_t>(score_bytes + 2 * margin);
+    auto* sel_mem = zeros<uint8_t>(sel_bytes + 2 * margin);
+    auto* scratch_mem = zeros<uint8_t>(scratch_bytes + 2 * margin);
+    auto* scores = reinterpret_cast<float*>(score_mem + margin);
+    auto* sel = reinterpret_cast<int32_t*>(sel_mem + margin);
+    auto* scratch = scratch_mem + margin;
+    const auto fence = [&](uint8_t* p, size_t n, bool arm) {
+        const std::vector<uint8_t> expected(margin, 0xa5);
+        for (auto* at : {p, p + margin + n}) {
+            if (arm) ck(cudaMemsetAsync(at, 0xa5, margin, st), "panel fence");
+            else expect(host(at, margin) == expected, "panel bounds");
+        }
+    };
+    const auto bounds = [&](bool arm) {
+        fence(score_mem, score_bytes, arm);
+        fence(sel_mem, sel_bytes, arm);
+        fence(scratch_mem, scratch_bytes, arm);
+    };
+    bounds(true);
     std::vector<float> q(rows * heads * kIdxDim);
     for (int r = 0; r < rows; ++r)
         for (int h = 0; h < heads; ++h)
@@ -485,11 +504,19 @@ void test_idx_panel_shape(cudaStream_t st, bool bench, int rows, int ld) {
             }
         }
         if (edge) {
-            // Each panel samples many winners, but the whole prefix has at most 1,024.
+            // At 256K the first accepted panel needs up to 300 sampled winners.
+            // Each panel sees at least 384, but the whole row still has fewer than k.
+            // A single panel has only 1,024 sample indices in the 16-bit grid.
+            // For a four-panel group split the 1,536 edge winners four ways.
+            const unsigned winners = ld == (1 << 18) && rows == 128 ? 1536u : 1024u;
             for (int r = 0; r < rows; r += 32) {
-                for (unsigned j = 0; j < 1024u / unsigned(rows / 32); ++j) {
+                for (unsigned j = 0; j < winners / unsigned(rows / 32); ++j) {
                     const unsigned tick = j * 64 + ((j * 2654435761u + 980026789u) >> 26);
                     const auto band = (uint64_t(tick) * ((live - rows + r + 1) / 8)) >> 16;
+                    if (tick >= 65536u || band * 8 >= size_t(live)) {
+                        std::fprintf(stderr, "invalid edge sample index\n");
+                        std::abort();
+                    }
                     raw[band * 8 * kIdxRowBytes] = 0x38;
                 }
             }
@@ -599,15 +626,52 @@ void test_idx_panel_shape(cudaStream_t st, bool bench, int rows, int ld) {
             expect(run(rows, end, scratch), "shifted panel selected");
             ck(cudaStreamSynchronize(st), "shifted panel");
             expect(host(sel + (rows - 1) * k, k) == single, "selection independent of panel position");
+        } else if (rows == 128) {
+            // Exercise full overflow on the first accepted (partial) key tile,
+            // then reuse the exact same arena for 128 all-tied queries.
+            std::fill(w.begin(), w.end(), 0.f);
+            for (int r = 0; r < rows; ++r) w[r * heads + 1] = 1.f;
+            ck(cudaMemcpyAsync(d_w, w.data(), w.size() * sizeof(float), cudaMemcpyHostToDevice, st), "overflow weights");
+            separate(false);
+            ck(cudaStreamSynchronize(st), "overflow dense reference");
+            const auto dense = host(sel, rows * k);
+            ck(cudaMemsetAsync(sel, 0xcd, sel_bytes, st), "poison selection");
+            ck(cudaMemsetAsync(scores, 0x79, score_bytes, st), "poison score arena");
+            ck(cudaMemsetAsync(scratch, 0xcd, scratch_bytes, st), "poison retry scratch");
+            expect(run(rows, live, scratch), "overflow screen selected");
+            ck(cudaStreamSynchronize(st), "overflow recovery");
+            expect(host(reinterpret_cast<int32_t*>(scratch), rows) == pos, "all rows retried");
+            expect(host(sel, rows * k) == dense, "all retries match dense");
+            bounds(false);
+
+            ck(cudaMemsetAsync(d_w, 0, w.size() * sizeof(float), st), "all ties");
+            expect(run(rows, live, scratch), "tied screen after all retries");
+            ck(cudaStreamSynchronize(st), "tied selection");
+            expect(host(reinterpret_cast<int32_t*>(scratch), rows) == std::vector<int32_t>(rows, -1), "no stale retry");
+            const auto tied = host(sel, rows * k);
+            bool sorted = true;
+            for (int r = 0; r < rows; ++r)
+                for (int i = 0; i < k; ++i) sorted &= tied[r * k + i] == i;
+            expect(sorted, "lowest indices survive exact ties in all four panels");
         }
+        bounds(false);
         cudaFree(d_pos);
         cudaFree(d_w);
         cudaFree(cache.idx);
     }
-    for (void* p : {(void*) keys, (void*) queries, (void*) scores, (void*) sel, (void*) scratch, (void*) d_q}) cudaFree(p);
+    for (void* p : {(void*) keys, (void*) queries, (void*) score_mem, (void*) sel_mem, (void*) scratch_mem, (void*) d_q})
+        cudaFree(p);
 }
 
 void test_idx_panel_select(cudaStream_t st, bool bench) {
+    int device = -1;
+    cudaDeviceProp prop{};
+    ck(cudaGetDevice(&device), "current panel device");
+    ck(cudaGetDeviceProperties(&prop, device), "panel device properties");
+    if (prop.major == 12 && prop.minor == 0 && prop.multiProcessorCount == 170) {
+        test_idx_panel_shape(st, bench, 32, 1 << 18);
+        test_idx_panel_shape(st, bench, 128, 1 << 18);
+    }
     test_idx_panel_shape(st, bench, 32, 1 << 20);
     test_idx_panel_shape(st, bench, 128, 1 << 19);
     test_idx_panel_shape(st, bench, 128, 1 << 20);

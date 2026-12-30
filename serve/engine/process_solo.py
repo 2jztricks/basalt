@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import deque
 import queue
 import re
-import threading
 import time
 
 from serve.api.grammar import GPROMPT_KEY, REQUEST_KEY as GRAMMAR_KEY
@@ -21,47 +20,48 @@ _BURST_MAX = 64
 class EngineSolo:
     """ProcessEngine's single-request generation."""
 
-    def _burst_state(self):
-        state = getattr(self, "_burst_local", None)
-        if state is None:
-            state = threading.local()
-            self._burst_local = state
-        return state
-
     def has_buffered_token(self) -> bool:
         """True when at least one more token from the current engine burst is already queued."""
-        return bool(getattr(self._burst_state(), "more", False))
+        return getattr(self._tl, "more", False)
 
     def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None, stop_soon=None,
-                 pin_session=False, stamps=None):
+                 pin_session=False, stamps=None, on_resume=None):
         """Yield token ids, and None as a 10 s heartbeat while the engine is quiet. An early-leaving consumer or
         `cancel` makes the engine STOP. `stop_soon` (an Event), once set, makes it STOP too, but the tokens of the
         windows already under way still come and the generator ends at the DONE: the engine holds exactly the prompt
         and every token yielded but the last, so a next request that extends them reads only its new tokens.
         `stamps` (a dict): the request's `admitted` time (time.time()) is set in it when the engine first starts reading
         its prompt, and taken back should the KV pool send it back to wait; a later pass keeps the first one."""
-        self.net_read = None
-        if isinstance(embeddings, MediaFile):
-            yield from self._generate_media(ids, max_new, sampling, cancel, embeddings, session, stop_soon, pin_session,
-                                            stamps)
-            return
-        fallback = getattr(embeddings, "legacy_path", None)
-        if fallback is None:
-            yield from self._generate_once(ids, max_new, sampling, cancel, embeddings, session, stop_soon, pin_session,
-                                           stamps)
-            return
-        emitted = False
+        # The read can complete without PP/PL on a fast card. Notify only the admitted
+        # request on this thread, without another token, heartbeat or scheduler decision.
+        tl = self._tl
+        previous = getattr(tl, "on_resume", None)
+        tl.on_resume = on_resume
         try:
-            for token in self._generate_once(ids, max_new, sampling, cancel, embeddings, session, stop_soon,
-                                             pin_session, stamps):
-                emitted |= token is not None
-                yield token
-        except EngineError as e:
-            if emitted or str(e) != "media cache miss":
-                raise
-            if not cancel.is_set():
-                yield from self._generate_once(ids, max_new, sampling, cancel, fallback(), session, stop_soon,
-                                               pin_session, stamps)
+            self.net_read = None
+            if isinstance(embeddings, MediaFile):
+                yield from self._generate_media(ids, max_new, sampling, cancel, embeddings, session, stop_soon, pin_session,
+                                                stamps)
+                return
+            fallback = getattr(embeddings, "legacy_path", None)
+            if fallback is None:
+                yield from self._generate_once(ids, max_new, sampling, cancel, embeddings, session, stop_soon, pin_session,
+                                               stamps)
+                return
+            emitted = False
+            try:
+                for token in self._generate_once(ids, max_new, sampling, cancel, embeddings, session, stop_soon,
+                                                 pin_session, stamps):
+                    emitted |= token is not None
+                    yield token
+            except EngineError as e:
+                if emitted or str(e) != "media cache miss":
+                    raise
+                if not cancel.is_set():
+                    yield from self._generate_once(ids, max_new, sampling, cancel, fallback(), session, stop_soon,
+                                                   pin_session, stamps)
+        finally:
+            tl.on_resume = previous
 
     def _generate_media(self, ids, max_new, sampling, cancel, media: MediaFile, session, stop_soon, pin_session, stamps):
         """A request with pictures or videos. Those the engine has read before go by name; when it has to read one again
@@ -118,7 +118,7 @@ class EngineSolo:
             body = text.text
             clip = " clip=1" if text.clip else ""
             payload = (f"GENT {int(max_new)}{self.sampling_keys(sampling or {})}{clip} "
-                       f"{len(body.encode('utf-8'))}{text.header_words()}\n{body}")
+                       f"{text.nbytes}{text.header_words()}\n{body}")
         else:
             head = f"GENI {int(max_new)}{self.sampling_keys(sampling or {})} {embeddings}" if embeddings else \
                 f"GEN {int(max_new)}{self.sampling_keys(sampling or {})}"
@@ -142,7 +142,8 @@ class EngineSolo:
         lp = None                                         # the P line of the next T line (logprobs)
         pending_lines: deque = deque()                    # non-T/P lines popped during a burst drain
         ready_tokens: deque = deque()                     # immediately queued T tokens (with paired P)
-        burst_state = self._burst_state()
+        burst_state = self._tl
+        empty = lines.empty
         burst_state.more = False
         detach_cancel = _attach_wake(cancel, lines)
         detach_stop = _attach_wake(stop_soon, lines)
@@ -208,9 +209,13 @@ class EngineSolo:
                         return
                     first_tok = logprob_token(int(line[2:]), lp)
                     lp = None
-                    # Drain immediately queued P/T lines without blocking so bursts coalesce cleanly.
-                    drained_n = 0
-                    while not cancel.is_set() and drained_n < _BURST_MAX:
+                    # empty() is a hint only. The producer may append later; never wait to fill a burst.
+                    if empty():
+                        yield first_tok
+                        continue
+                    for _ in range(_BURST_MAX - 1):
+                        if cancel.is_set():
+                            break
                         try:
                             nxt = lines.get_nowait()
                         except queue.Empty:
@@ -226,11 +231,11 @@ class EngineSolo:
                             clock.token()
                             ready_tokens.append(logprob_token(int(nxt[2:]), lp))
                             lp = None
-                            drained_n += 1
                         else:
                             pending_lines.append(nxt)
                             break
-                    burst_state.more = bool(ready_tokens)
+                    if ready_tokens:
+                        burst_state.more = True
                     yield first_tok
                 elif line.startswith("PT ") and text is not None:   # the engine tokenized the text
                     f = line.split()

@@ -11,24 +11,27 @@ from serve.engine.process import ProcessEngine, WakeEvent
 
 class SlotWait(unittest.TestCase):
     def setUp(self):
+        self.waiter(2, WakeEvent())
+
+    def waiter(self, slots, cancel):
         e = self.engine = ProcessEngine("unused", [], lazy=True)
-        e.batch = 2
+        e.batch = slots
         e.info = {"continuous": 1}
         e.max_context = 4096
-        e.slot_busy = [True, True]
-        e.slot_order = [0, 1]
-        e.slot_epoch = [0, 0]
-        e.slot_held = [0, 0]
-        e.slot_thread = [None, None]
-        e.slot_used = [0., 0.]
-        e.slot_q = [queue.Queue(), queue.Queue()]
+        e.slot_busy = [True] * slots
+        e.slot_order = list(range(slots))
+        e.slot_epoch = [0] * slots
+        e.slot_held = [0] * slots
+        e.slot_thread = [None] * slots
+        e.slot_used = [0.] * slots
+        e.slot_q = [queue.Queue() for _ in range(slots)]
         e.slot_owner = {}
         e._yielded = None
         e.alive = lambda: True
-        e._meet = lambda handle, born: ([0, 0], set())
+        e._meet = lambda handle, born: ([0] * slots, set())
         self.sent = []
         e._send = self.sent.append
-        self.cancel = WakeEvent()
+        self.cancel = cancel
         self.events = e._generate_batched([1], {"handle": 1, "gen": e.gen}, 1, 4, {},
                                           self.cancel, None, None, None)
 
@@ -50,7 +53,7 @@ class SlotWait(unittest.TestCase):
         self.check_unlocked()
         e = self.engine
         self.assertEqual((e.waiting, e.admitting), (0, 0))
-        self.assertEqual((e.admission.waiters, e.admission.room, self.cancel._callbacks), ([], [], []))
+        self.assertEqual((e.admission.waiters, e.admission.room, getattr(self.cancel, "_callbacks", [])), ([], [], []))
 
     def test_heartbeats_keep_one_ticket_and_release_the_locks(self):
         e = self.engine
@@ -127,3 +130,42 @@ class SlotWait(unittest.TestCase):
         self.assertEqual(result, [[]])
         self.check_released()
         self.assertEqual(self.sent, [])
+
+    def test_single_slot_cancel_between_unlock_and_registration(self):
+        self.waiter(1, WakeEvent())
+        register = self.cancel.add_callback
+
+        def cancel_now(fn):
+            self.check_unlocked()
+            self.cancel.set()
+            register(fn)   # invokes fn synchronously when cancelled
+
+        with patch.object(self.cancel, "add_callback", side_effect=cancel_now) as add, \
+                patch.object(self.engine.slot_cv, "wait", side_effect=AssertionError("missed cancellation")):
+            self.assertEqual(list(self.events), [])
+            add.assert_called_once()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.engine.slot_busy, [True])
+        self.check_released()
+
+    def test_single_slot_plain_event_polls_between_heartbeats(self):
+        self.waiter(1, threading.Event())
+        waits = []
+
+        def wait(timeout):
+            self.assertGreater(timeout, 0)
+            self.assertLessEqual(timeout, 0.5)
+            waits.append(timeout)
+            if len(waits) == 21:
+                self.cancel.set()
+
+        with patch.object(process_batch, "time") as clock, patch.object(self.engine.slot_cv, "wait", wait):
+            clock.monotonic.side_effect = lambda: sum(waits)
+            self.assertIsNone(next(self.events))
+            self.assertEqual(sum(waits), 10.)
+            self.check_unlocked()
+            self.assertEqual(list(self.events), [])
+        self.assertEqual(sum(waits), 10.5)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.engine.slot_busy, [True])
+        self.check_released()

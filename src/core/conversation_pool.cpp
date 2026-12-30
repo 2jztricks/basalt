@@ -30,7 +30,9 @@ struct Pool {
 };
 
 void reserve_block_slots(Pool& p, size_t extra) {
-    const size_t needed = p.blocks.size() + p.reserved_in_use + extra;
+    const size_t used = p.blocks.size() + p.reserved_in_use;
+    if (extra > p.blocks.max_size() - used) throw std::bad_alloc();
+    const size_t needed = used + extra;
     const size_t capacity = p.blocks.capacity();
     if (needed <= capacity) return;
     const size_t growth = std::min(capacity, p.blocks.max_size() - capacity);
@@ -63,6 +65,22 @@ Pool& pool() {
 }
 
 }  // namespace
+
+void* CheckpointPool::try_take_locked(size_t bytes) {
+    if (bytes < kMinBytes) return nullptr;
+    Pool& p = pool();
+    std::lock_guard<std::mutex> lk(p.mu);
+    for (size_t i = 0; i < p.blocks.size(); ++i) {
+        const Block b = p.blocks[i];
+        if (b.bytes != bytes) continue;
+        const auto it = p.locked.find(b.ptr);
+        if (it == p.locked.end() || it->second.second != b.bytes) continue;
+        ++p.reserved_in_use;
+        p.blocks.erase(p.blocks.begin() + (std::ptrdiff_t) i);
+        return b.ptr;
+    }
+    return nullptr;
+}
 
 void* CheckpointPool::take(size_t bytes) {
     Pool& p = pool();

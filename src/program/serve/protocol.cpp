@@ -9,6 +9,7 @@
 #include "basalt/platform/memory.hpp"
 #include "basalt/platform/system.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 
@@ -368,8 +369,9 @@ int Runtime::init_protocol() {
             return (std::ptrdiff_t) basalt::platform::pipe_read(0, chunk, sizeof chunk);
         };
         auto getline_fd = [&](std::string& out) -> bool {
+            size_t searched = 0;  // a previous line or raw payload can leave unexamined bytes in buf
             for (;;) {
-                const size_t nlpos = buf.find('\n');
+                const size_t nlpos = buf.find('\n', searched);
                 if (nlpos != std::string::npos) {
                     out.assign(buf, 0, nlpos);
                     buf.erase(0, nlpos + 1);
@@ -384,11 +386,12 @@ int Runtime::init_protocol() {
                     buf.clear();
                     return true;
                 }
+                searched = buf.size();
                 buf.append(chunk, (size_t) n);
             }
         };
-        // exactly n raw bytes: what the line reader already holds, then the pipe
-        auto read_exact = [&](size_t n, std::string& out) -> bool {
+        // Wait for n raw bytes. Do not commit a partial frame on error or stop.
+        auto fill_text = [&](size_t n) -> bool {
             while (buf.size() < n) {
                 const std::ptrdiff_t got = read_some();
                 if (got == -2) return false;
@@ -396,8 +399,6 @@ int Runtime::init_protocol() {
                 if (got <= 0) return false;
                 buf.append(chunk, (size_t) got);
             }
-            out.assign(buf, 0, n);
-            buf.erase(0, n);
             return true;
         };
         // PROMPT <nbytes> [plain=a:b,...] [cut=c,...] + nbytes of text: the same, held by handle and answered at once
@@ -434,8 +435,15 @@ int Runtime::init_protocol() {
                 line_out = "ERR_GENT bad header: GENT <max_new> [k=v ...] <nbytes> [plain=a:b,...] [cut=c,...]";
                 return true;
             }
-            std::string payload;
-            if (!read_exact((size_t) nbytes, payload)) { line_out = "ERR_GENT the prompt text was cut short"; return false; }
+            if (!fill_text((size_t) nbytes)) { line_out = "ERR_GENT the prompt text was cut short"; return false; }
+            // This reader owns buf until take_text returns. Consume even a rejected
+            // complete frame, keeping any pipelined bytes for the next command.
+            struct Consume {
+                std::string& input;
+                size_t size;
+                ~Consume() { input.erase(0, size); }
+            } frame{buf, (size_t) nbytes};
+            const std::string_view payload(buf.data(), frame.size);
             if (!text_tokenizer_note.empty()) { line_out = "ERR_GENT " + text_tokenizer_note; return true; }
             std::vector<basalt::program::Tokenizer::Span> spans;
             for (size_t p = 0; p < plain_text.size();) {
@@ -466,7 +474,12 @@ int Runtime::init_protocol() {
             if (tids.empty()) { line_out = "ERR_GENT empty prompt"; return true; }
             if (tk[0] == "PROMPT") {
                 const size_t n = tids.size();
-                const uint64_t handle = hold_prompt({std::move(tids), false});
+                // Keep the original tokenizer semantics. An unmarked document
+                // contains no control token, even if parsing them was enabled.
+                const bool ordinary = o.batch == 1 && n > 45056 && n <= 49153 &&
+                    plain_text.empty() && cut_text.empty() &&
+                    std::none_of(tids.begin(), tids.end(), [&](int32_t id) { return token_bytes(id).empty(); });
+                const uint64_t handle = hold_prompt({std::move(tids), false, ordinary});
                 std::printf("PROMPT %llu %zu\n", (unsigned long long) handle, n);
                 std::fflush(stdout);
                 line_out.clear();
@@ -474,7 +487,7 @@ int Runtime::init_protocol() {
             }
             std::lock_guard<std::mutex> lk(gent_mu);
             const uint64_t seq = ++gent_seq;
-            gent_ids[seq] = std::move(tids);
+            gent_ids[seq] = {std::move(tids), tk[0] == "GENT" && !sp && plain_text.empty() && cut_text.empty()};
             constexpr size_t kGentIdsMax = 256;
             while (gent_ids.size() > kGentIdsMax) gent_ids.erase(gent_ids.begin());   // cap unclaimed requests
             line_out = head + " @" + std::to_string(seq);
@@ -529,7 +542,7 @@ int Runtime::init_protocol() {
                 }
             }
             std::lock_guard<std::mutex> lk(in_mu);
-            in_lines.push_back(l);
+            in_lines.push_back(std::move(l));
             in_cv.notify_one();
         }
         std::lock_guard<std::mutex> lk(in_mu);

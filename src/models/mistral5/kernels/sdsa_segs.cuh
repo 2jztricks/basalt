@@ -28,8 +28,8 @@ __global__ void __launch_bounds__(kDecScoreWarps * 32, 4) idx_scores_segs_kernel
     }
     const auto& g = groups.group[lo];
     const unsigned first = lo ? groups.group[lo - 1].end_block : 0;
-    idx_scores_decode_stage(qf, qw, pos, g.end_row, top_k, g.idx, g.stride, scores, ld, g.row0,
-                            (int64_t) (blockIdx.x - first) * kDecScoreKeys);
+    idx_scores_decode_stage<false>(qf, qw, pos, g.end_row, top_k, g.idx, g.stride, scores, ld, g.row0,
+                                   (int64_t) (blockIdx.x - first) * kDecScoreKeys);
 }
 
 }  // namespace

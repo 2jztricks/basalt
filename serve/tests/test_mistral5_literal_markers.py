@@ -263,6 +263,24 @@ class RetryRejectedCall(Base):
         self.assertEqual(self.streamed(self.body), ("", "Here " + self.bad, [], "stop"))
         self.assertEqual(self.engine.turns, 2)
 
+    def test_unoffered_repeated_or_unrequested_calls_are_text(self):
+        for text, opts in ((CALL + "ghost[ARGS]{}", {"tools": TOOLS}),
+                           (CALL + 'time[ARGS]{"k":1,"k":2}', {"tools": TOOLS}),
+                           (CALL + "time[ARGS]{}", {}),
+                           (CALL + "time[ARGS]{}", {"tools": TOOLS, "tool_choice": "none"})):
+            for stream in (True, False):
+                with self.subTest(text=text, opts=opts, stream=stream):
+                    self.serve(text, self.good)
+                    body = {"messages": ASK, **opts}
+                    if stream:
+                        self.assertEqual(self.streamed(body), ("", text, [], "stop"))
+                    else:
+                        choice = self.post(body)["choices"][0]
+                        self.assertEqual(choice["finish_reason"], "stop")
+                        self.assertFalse(choice["message"].get("tool_calls"))
+                        self.assertEqual(choice["message"]["content"], text)
+                    self.assertEqual(self.engine.turns, 1)
+
     def test_plain_malformed_calls_do_not_trigger_a_retry(self):
         for reply in (CALL + "time[ARGS]bad" + CALL + "time[ARGS]also bad",
                       CALL + "ghost[ARGS]{}" + CALL + 'time[ARGS]{"k":1,"k":2}'):

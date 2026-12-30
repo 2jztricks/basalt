@@ -11,6 +11,7 @@
 #include "models/mistral5/pass_plan.hpp"
 #include "models/mistral5/kv_stage_plan.hpp"
 #include "models/mistral5/prompt.hpp"
+#include "models/mistral5/prompt_pass.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -30,22 +31,129 @@ void CUDART_CB report_live(void* arg) {
     const auto& tick = *static_cast<const LiveTick*>(arg);
     tick.callbacks->live(tick.rows);
 }
+
+// The optional turn callback accepts a settled point near the end only.
+// Keep every specified view inside the untouched last two full chunks or
+// the window suffix. Earlier explicit document boundaries use other reads.
+bool pair_prompt_views(const model::PrefillRequest& r) {
+    const auto* cp = r.captures;
+    if (!cp) return !r.checkpoint;
+    if (cp->complete_chunks_only)
+        return cp->pos == r.pos && !cp->earlier && !cp->nearby && !cp->interior;
+    const int64_t end = r.pos + r.n_tokens;
+    const int64_t stop = r.pos + (r.n_tokens / 16384 - 2) * 16384;
+    const auto late = [&](const model::PrefillCheckpoint* view) {
+        return !view || (view->pos > stop && view->pos < end);
+    };
+    return late(cp) && late(cp->earlier) && late(cp->nearby) && late(cp->interior);
+}
+
+// Bind private update planes for one chunk of one block. Both layouts
+// start with routed == conv. Only a fresh joined pass moves the two
+// alias groups. Its route input dies before the convolution or expert
+// rows use conv. Its gate and scores die before routing writes xln.
+struct PromptUpdates {
+    Work& w;
+    float *upd, *xln;
+    void bind(float* first, float* second) const {
+        w.upd = w.ab = w.qf = w.rlog = first;
+        w.xln = w.scores = w.xf = second;
+    }
+    PromptUpdates(Work& work, float* joined, float* paired, int s)
+        : w(work), upd(joined || paired ? work.upd : nullptr), xln(joined ? work.xln : nullptr) {
+        if (joined) {
+            if (s) bind(joined, joined + kJoinedPlane);
+            w.xr = w.conv;
+            w.routed = w.xln;
+        } else if (paired) {
+            // The first chunk keeps its dedicated update through readout.
+            if (s) w.upd = paired;
+            w.routed = paired + (1 + s) * kJoinedPlane;
+        }
+    }
+    ~PromptUpdates() {
+        if (!upd) return;
+        if (xln) {
+            bind(upd, xln);
+            w.xr = xln;
+        } else {
+            w.upd = upd;
+        }
+        w.routed = w.conv;
+    }
+};
+}
+
+// begin() has finished every allocation. The unused low end of the loan
+// stays private until the pass closes. Its high end holds work and staging.
+uint8_t* PromptPath::pair_prompt_streams(uint64_t bytes) const {
+    auto* tier = m_.tier();
+    if (!began_ || aged_ || !scan_batch_ || joined_ || ride_ || rode_ || tail_streams_ ||
+        rows_ != kMaxChunk || pass_cap() != 1 || boundary_ >= 0 || routed_ || retained_ ||
+        shared_stage_ || draft_stage_ || file_on_ || banks_ != 2 || !staging_ || !bufs_.base ||
+        !tier || tier->tier_failed() || tier_epoch_ != tier->backing_epoch() ||
+        !tier->ext_lent_bytes() || bufs_.base != tier->lent_data() || bufs_.left > tier->ext_lent_bytes())
+        return nullptr;
+    // Work::upd is dedicated at the normal full prompt width. A joined
+    // layout could reuse it for GDP records, queries and router logits.
+    const auto& w = *w_;
+    if (w.R != 16384 || kStreams != 3 || !w.prompt_rows(w.R) || w.combine_early ||
+        !w.upd || !w.conv || w.routed != w.conv || w.upd == w.conv || w.ab == w.upd ||
+        w.qf == w.upd || w.rlog == w.upd || m_.blocks().size() <= 1) return nullptr;
+    constexpr uint64_t guard = core::ExpertCache::kReadPast;
+    return pair_prompt_fit(bytes, bufs_.left, guard) ? bufs_.base + guard : nullptr;
+}
+
+// Use only the unallocated prefix after all stream and staging takes.
+// The extension stays lent until prompt_end drains the streams.
+float* PromptPath::joined_updates(int rows) const {
+    auto* tier = m_.tier();
+    constexpr uint64_t guard = core::ExpertCache::kReadPast;
+    if (!began_ || aged_ || !joined_ || !scan_batch_ || ride_ || rode_ || tail_streams_ ||
+        !joined_update_room(rows_, rows, pass_slots(), bufs_.left, guard) || pass_cap() != 2 ||
+        boundary_ >= 0 || routed_ || retained_ || shared_stage_ || draft_stage_ || file_on_ ||
+        fourth_ || banks_ != 2 || !staging_ || !bufs_.base || !tier || tier->tier_failed() ||
+        tier_epoch_ != tier->backing_epoch() || !tier->ext_lent_bytes() || bufs_.base != tier->lent_data() ||
+        bufs_.left > tier->ext_lent_bytes() || (reinterpret_cast<uintptr_t>(bufs_.base) & 255)) return nullptr;
+    const auto& w = *w_;
+    if (kStreams != 3 || w.R != rows_ || !w.prompt_rows(rows - rows_) || !w.combine_early ||
+        !w.conv || !w.xln || !w.upd || w.upd == w.xln || w.upd == w.conv || w.xln == w.conv ||
+        w.routed != w.conv || w.ex_rows != w.conv || w.hn != w.conv ||
+        w.ab != w.upd || w.qf != w.upd || w.rlog != w.upd ||
+        w.xr != w.xln || w.xf != w.xln || w.scores != w.xln ||
+        w.score_cap != (1 << 25)) return nullptr;
+    return reinterpret_cast<float*>(bufs_.base + guard);
 }
 
 // Up to `rows` rows at pos0 through the prompt path (tokens, or picture rows `embeds` on the host), as many as a pass of
 // its buffers holds, `rows` set to those: the DeltaProduct states kept as they go, the MTP block's caches of the rows whose
 // next token is known, the conversation at pos0 + rows.
 bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows, int64_t pos0, bool& windows, std::string& err,
-                           const model::PrefillCallbacks& callbacks, int base,
+                           const model::PrefillCallbacks& callbacks, int progress_base, const model::PrefillRequest* request,
                            const model::PrefillImageSpan* images, int n_images, const model::PrefillTextSpan* text) {
     const int E = g_.n_embd;
     const bool grouped = images && n_images > 0;
     const bool tail = !grouped && rows <= chunk_from();
-    if (!grouped && !windows && !tail && !prompt_->begin(stream_, rows, windows, err)) return false;
+    const bool small = !grouped && tokens && !embeds && rows <= ShortStaging::limit &&
+        (pos0 + rows <= PromptPath::kMaxChunk ||
+         (request && request->resumed_text && pos0 == request->pos && rows == request->n_tokens &&
+          selective_suffix(pos0, rows, request->total_tokens)));
+    if (!grouped && !windows && !tail && !prompt_->begin(stream_, rows, windows, err, tokens && !embeds, 0, small)) return false;
     if (windows || tail) {
         prompt_->windows_ran();
         if (prompt_->began() && m_.tier()->ext_lent_bytes() > 0 && !prompt_end(err)) return false;
-        rows = std::min(kRows, rows);
+        // The existing solo verification window also holds a complete text
+        // extension in later key buckets. Keep the copy plan unchanged.
+        const bool later = request && request->resumed_text && !request->adaptive_copies &&
+                           request->pos >= 262144 && request->n_tokens <= chunk_from() &&
+                           request->pos + request->n_tokens <= m_.context() && !request->more &&
+                           !request->images && !request->captures && !request->checkpoint &&
+                           m_.slots() == 1 && !m_.adapters() && !m_.tp2() && !m_.batch_rows() &&
+                           m_.context() == (1 << 20) && m_.kv_fmt() == KvFmt::Int8 &&
+                           m_.tier() && m_.tier()->peers().empty() && !m_.tier()->spill().experts;
+        const bool full = request && tokens && !embeds && w_.R == kSoloRows && rows >= kSoloRows &&
+                          ((request->adaptive_copies && pos0 + kSoloRows <= 262144) || later);
+        rows = full ? kSoloRows : std::min(kRows, rows);
         if (embeds && cudaMemcpyAsync(w_.hn, embeds, (size_t) rows * E * 4, cudaMemcpyHostToDevice, stream_) != cudaSuccess) {
             err = "cannot copy the picture's rows";
             return false;
@@ -54,13 +162,164 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
     }
     // a pass of S chunks of R rows, run block by block so that each layer's staged experts serve every chunk of it; a
     // chunk's rows, states and caches go as they would one chunk after the other
+    const int offered = rows;
     const int R = prompt_->chunk_rows();
-    if (prompt_->routed()) rows = std::min(rows, R);   // a chunk at a time: nothing is copied in for more than one
-    // (a window-sized tail uses the window kernels)
-    const int fits = pass_chunks(rows, R, prompt_->pass_cap(), prompt_->tail_stream_rows(), kRows);
-    const int S = grouped ? n_images + (text ? 1 : 0) : whole_rest(rows, R, fits, chunk_from());
-    rows = grouped ? rows : std::min(rows, S * R);
+    // A grouped pass already owns one stream per picture or text span, even when a picture is narrower than R.
+    int S = n_images + (text ? 1 : 0);
+    if (!grouped) {
+        if (prompt_->routed()) rows = std::min(rows, R);   // a chunk at a time: nothing is copied in for more than one
+        else if (m_.slots() == 1) {
+            rows = prompt_->pass_rows(rows);
+            // Only regroup complete chunks of a resumed, uninterrupted text
+            // call. The usual allocator, loans and final pass have priority.
+            const auto& f = m_.flags();
+            if (request && request->pos > 0 && tokens && !embeds && !request->plain && !request->adaptive_copies &&
+                !request->more && !request->rows_after && !request->next_n && request->total_tokens == request->n_tokens &&
+                prompt_three_prefix(request->n_tokens, pos0 - request->pos, offered, R, prompt_->pass_cap(), rows) &&
+                prompt_->three_ready() && w_.R == kSoloRows && m_.context() == (1 << 20) && m_.kv_fmt() == KvFmt::Int8 &&
+                !m_.kv_host_vmm() && !m_.adapters() && m_.mtp() && m_.drafts() == 3 && !f.reproducible &&
+                f.gpus.mode == program::GpuMode::One && f.expert_cache <= 0 && !f.resident_budget &&
+                !f.diag_tier_frozen && f.diag_tier_vram < 0 && f.diag_tier_ram < 0 &&
+                m_.stage_slot() == PromptRefill::bytes && m_.tier() && m_.tier()->ext_lent_bytes() &&
+                g_.n_moe == 28 && g_.n_expert == 512 && g_.n_used == 10 && g_.n_latent == 768 &&
+                g_.n_embd == 3072 && g_.n_ff_exp == 4096 && g_.n_head == 16 && g_.head_dim == 256 &&
+                g_.idx_heads == 4 && g_.idx_dim == 128 && g_.top_k == 2048)
+                rows = 3 * R;
+        }
+        // A window-sized tail uses the window kernels.
+        const int fits = pass_chunks(rows, R, prompt_->pass_cap(), prompt_->tail_stream_rows(), kRows);
+        S = m_.slots() == 1 ? fits : whole_rest(rows, R, fits, chunk_from());
+        rows = std::min(rows, S * R);
+    }
+    // The caller has backed this whole text request. On a fresh, private
+    // read, only positions through this pass can be read or written by the
+    // mixer and drafter. Reuse the unfilled tail for another pass's streams.
+    // The final pass and its checkpoint captures keep their usual boundaries.
+    const int owned = S;
+    const int64_t streams = (int64_t) R * kStreams * E * sizeof(float);
+    const int64_t bytes = streams + (int64_t) 2 * R * sizeof(int32_t);
+    const bool fresh = !prompt_->routed() && request && !request->pos && tokens && !embeds && offered == request->n_tokens - pos0 &&
+        g_.n_embd == 3072 && m_.context() == (1 << 20) && m_.slots() == 1 && w_.R == kSoloRows &&
+        m_.experts()->off_card() && m_.tier() && m_.tier()->peers().empty() && !m_.tier()->spill().experts &&
+        segs_.empty() && !shared_end_ && !win_rows_ && kv_layers_.empty() && cells_ && !caches_.empty() &&
+        caches_.front().cs == cs_ &&
+        owned == prompt_->pass_cap();
+    const int64_t offset = fresh ? prompt_tail_offset(R, S, rows, pos0, request->n_tokens, backed_, cs_, bytes) : 0;
+    if (offset) {
+        S *= 2;
+        rows *= 2;
+    }
+    // A separate, resumed path borrows no KV. It keeps the established
+    // one-chunk allocation, mixing order, final passes and checkpoint cuts.
+    uint8_t* spare = nullptr;
+    if (!offset && request && request->resumed_text && request->pos > 0 && !grouped &&
+        tokens && !embeds && !text && !request->n_images && !request->adaptive_copies &&
+        !request->plain && !request->more && !request->rows_after && !request->next_n &&
+        !request->yield && !request->chunk_rows && !request->beside && !request->between &&
+        !request->others && request->total_tokens == request->n_tokens &&
+        !prompt_->routed() && owned == 1 && !win_rows_ && segs_.empty() && chunk_from() == 320) {
+        const bool interior_pair = pair_prompt_interior(request->n_tokens, pos0 - request->pos, offered,
+                                                        R, prompt_->pass_cap(), rows);
+        const auto& f = m_.flags();
+        if (interior_pair && pair_prompt_views(*request) && m_.slots() == 1 && !m_.tp2() && !m_.batch_rows() &&
+            w_.R == kSoloRows && m_.context() == (1 << 20) && m_.kv_fmt() == KvFmt::Int8 &&
+            !m_.kv_host_vmm() && !m_.adapters() && m_.mtp() && m_.drafts() == 3 && !f.reproducible &&
+            f.gpus.mode == program::GpuMode::One && f.expert_cache <= 0 && !f.resident_budget &&
+            !f.diag_tier_frozen && f.diag_tier_vram < 0 && f.diag_tier_ram < 0 &&
+            m_.stage_slot() == PromptRefill::bytes && m_.tier() && m_.tier()->peers().empty() &&
+            !m_.tier()->spill().experts && g_.n_moe == 28 && g_.n_expert == 512 && g_.n_used == 10 &&
+            E == 3072 && g_.n_latent == 768 && g_.n_ff_exp == 4096 && g_.n_head == 16 &&
+            g_.head_dim == 256 && g_.idx_heads == 4 && g_.idx_dim == 128 && g_.top_k == 2048) {
+            spare = prompt_->pair_prompt_streams((uint64_t) bytes);
+            if (spare) {
+                S = 2;
+                rows = S * R;
+            }
+        }
+    }
+    // Preserve the original pass, every checkpoint and the stop cadence.
+    // Only a complete fresh text call may use the optional loan.
+    float* joined = nullptr;
+    if (!pos0 && !offset && owned == 2 && S == 2 && R == 16384 && offered == rows &&
+        request && !request->pos && request->n_tokens == rows && request->total_tokens == rows &&
+        tokens && !embeds && !text && !grouped && !request->n_images && !request->adaptive_copies &&
+        !request->plain && !request->more && !request->rows_after && !request->next_n &&
+        !request->yield && !request->chunk_rows && !request->beside && !request->between &&
+        !request->others && !win_rows_ && segs_.empty() && chunk_from() == 320 &&
+        !prompt_->routed() && m_.slots() == 1 && !m_.tp2() && !m_.batch_rows() && w_.R == kSoloRows &&
+        m_.context() == (1 << 20) && m_.kv_fmt() == KvFmt::Int8 && !m_.kv_host_vmm() &&
+        !m_.adapters() && m_.mtp() && m_.drafts() == 3 && m_.blocks().size() == 44 &&
+        m_.stage_slot() == PromptRefill::bytes && m_.tier() && m_.tier()->peers().empty() &&
+        !m_.tier()->spill().experts && E == 3072 && g_.n_moe == 28 && g_.n_expert == 512 &&
+        g_.n_used == 10 && g_.n_latent == 768 && g_.n_ff_exp == 4096 && g_.n_head == 16 &&
+        g_.head_dim == 256 && g_.idx_heads == 4 && g_.idx_dim == 128 && g_.top_k == 2048 &&
+        g_.gdp.conv_cols() == 16896 && g_.gdp.out_cols() == 1536) {
+        const auto& f = m_.flags();
+        if (!f.reproducible && f.gpus.mode == program::GpuMode::One && f.expert_cache <= 0 &&
+            !f.resident_budget && !f.diag_tier_frozen && f.diag_tier_vram < 0 && f.diag_tier_ram < 0)
+            joined = prompt_->joined_updates(rows);
+    }
+    // Decode scratch is idle after settle() during a solo staged prompt. No
+    // outstanding window and no subsequent step may share that scratch.
+    model::PrefillCheckpoint* cp = request && g_.gdp.heads * (1 + g_.gdp.n) % 4 == 0
+                                       ? request->captures : nullptr;
+    PromptCapture view = cp ? prompt_capture(cp->pos, request->pos + request->n_tokens, pos0, rows,
+                                             R, g_.gdp.conv - 1, kRows) : PromptCapture{};
+    // For the optional chat view, observe one complete, unchanged
+    // chunk immediately before the last. Never split the recurrence or
+    // infer an equivalent shorter projection from a row count.
+    const bool whole = cp && cp->complete_chunks_only;
+    if (whole) {
+        view = {};
+        const int64_t end = request->pos + request->n_tokens;
+        if (!grouped && !prompt_->routed() && tokens && !embeds && m_.slots() == 1 && m_.mtp() &&
+            request->pos > 0 && request->n_tokens > PromptPath::kMaxChunk && !request->more &&
+            !cp->earlier && !cp->nearby && !cp->interior &&
+            cp->pos == request->pos && g_.gdp.conv >= 2 && g_.gdp.conv <= kRows + 1 &&
+            R > 0 && pos0 >= request->pos && (pos0 - request->pos) % R == 0 && end - pos0 == rows &&
+            gs_ && gs_win_ && gconv_ && rec_in_ && tap_)
+            view = preceding_prompt_chunk(rows, R, S, chunk_from());
+    }
+    // The first 16 rows of the idle input record hold both convolution
+    // histories. The other 16 rows hold the earlier recurrent state.
+    const int64_t hist = (int64_t) g_.gdp_layers() * (g_.gdp.conv - 1) * g_.gdp.conv_cols();
+    const int64_t plane = (int64_t) g_.gdp_layers() * kRows * g_.gdp.conv_cols();
+    model::PrefillCheckpoint* extra = view.chunk >= 0 && cp && cp->earlier && cp->earlier->pos < cp->pos &&
+        m_.slots() == 1 && 2 * hist <= plane && (int64_t) gs_floats_ <= plane ? cp->earlier : nullptr;
+    const PromptCapture prior = extra ? prompt_capture(extra->pos, request->pos + request->n_tokens, pos0, rows,
+                                                       R, g_.gdp.conv - 1, kRows) : PromptCapture{};
+    // The single-session index and logits buffer is idle during a staged
+    // pass. MTP history only builds keys. All snapshots leave the device
+    // before the next window can consume this scratch.
+    model::PrefillCheckpoint* near = extra && cp->nearby && extra->pos < cp->nearby->pos &&
+        cp->nearby->pos < cp->pos && w_.R == kSoloRows && w_.scores &&
+        w_.score_cap >= (int64_t) gs_floats_ + hist ? cp->nearby : nullptr;
+    const PromptCapture nearby = near ? prompt_capture(near->pos, request->pos + request->n_tokens, pos0, rows,
+                                                       R, g_.gdp.conv - 1, kRows) : PromptCapture{};
+    // The second free plane in window scratch is independent of the three late checkpoints.
+    // It is usable only during a complete solo staged pass, and may not exist at shorter contexts.
+    const int64_t plane_floats = (int64_t) gs_floats_ + hist;
+    // A separate document end uses the main view for its nearest point,
+    // leaving the first score plane unused. The second stays independent.
+    model::PrefillCheckpoint* middle = extra && prior.chunk >= 0 && cp->interior &&
+        (!cp->nearby || near) && cp->interior->pos < extra->pos && w_.R == kSoloRows && w_.scores &&
+        w_.score_cap >= 2 * plane_floats ? cp->interior : nullptr;
+    const PromptCapture interior = middle ? prompt_capture(middle->pos, request->pos + request->n_tokens, pos0, rows,
+                                                           R, g_.gdp.conv - 1, kRows) : PromptCapture{};
+    const auto cuts = [&](int s) {
+        return SnapshotRows{prior.rows_in(s), whole ? 0 : view.rows_in(s), nearby.rows_in(s), interior.rows_in(s)};
+    };
     Work& w = prompt_->work();
+    struct RestoreChunk {
+        PromptPath* path;
+        ~RestoreChunk() { path->use(0); }
+    } restore{prompt_};
+    const auto select = [&](int s) {
+        if (s < owned) return prompt_->use(s);
+        uint8_t* base = (spare ? spare : cells_ + offset) + (s - owned) * bytes;
+        w.streams = reinterpret_cast<float*>(base);
+        w.io = reinterpret_cast<int32_t*>(base + streams);
+    };
     const auto text_stream = [&](int s) { return text && s == 1; };
     const auto image_index = [&](int s) { return text && s > 1 ? s - 1 : s; };
     const auto n_of = [&](int s) {
@@ -76,7 +335,7 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
     };
     try {
         for (int s = 0; s < S; ++s) {
-            prompt_->use(s);
+            select(s);
             prompt_->stage(tokens_of(s), n_of(s), at(s), stream_);
             const float* source = grouped ? (text_stream(s) ? nullptr : images[image_index(s)].rows)
                                           : embeds ? embeds + (size_t) s * R * E : nullptr;
@@ -88,7 +347,15 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
                 embed_streams(m_.embedding(), w.io, n_of(s), E, w.streams, stream_);
             }
         }
-        prompt_->start(stream_);
+        // The pinned offset scratch is safe after the stream's sole token
+        // upload. A short restored suffix needs it for only its new rows.
+        const bool suffix = request && request->resumed_text && pos0 == request->pos && rows == request->n_tokens &&
+                            selective_suffix(pos0, rows, request->total_tokens);
+        const bool single_text = S == 1 && tokens && !embeds && (pos0 + rows <= PromptPath::kMaxChunk || suffix);
+        const bool last = request && tokens && !embeds &&
+            PromptRefill::final_pass(rows, pos0 + rows - request->pos, request->n_tokens, request->total_tokens,
+                                     request->more, request->rows_after, request->next_n, chunk_from());
+        prompt_->start(stream_, single_text ? rows : 0, last);
         // The next block starts after every chunk of the previous block. Count it once,
         // when the stream gets there, rather than when the host enqueues the work.
         const size_t blocks = m_.blocks().size();
@@ -100,7 +367,7 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
         } drain{stream_};   // the callbacks borrow ticks, including on an error path
         const auto progress = [&](size_t bi) {
             if (ticks.empty() || !bi || bi % kStopEvery) return;
-            ticks[bi] = {&callbacks, base + (int) ((int64_t) rows * bi / blocks)};
+            ticks[bi] = {&callbacks, progress_base + (int) ((int64_t) rows * bi / blocks)};
             if (cudaLaunchHostFunc(stream_, report_live, &ticks[bi]) != cudaSuccess)
                 throw std::runtime_error("cannot enqueue prompt progress");
             drain.queued = true;
@@ -108,15 +375,19 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
         if (!grouped) prompt_->set_kv_pass(pos0 + rows);
         if (S == 1) {
             prompt_->set_kv_chunk(pos0 + rows);
-            body(w, rows, 0, keys_of(pos0 + rows - 1), false, -1, 0, pos0 + rows, progress);
+            body(w, rows, 0, keys_of(pos0 + rows - 1), false, -1, 0, pos0 + rows, cuts(0), progress);
         }
+        // The paired pass reserves the second half of the spare area for
+        // updates. Joined passes already have streams for both chunks.
+        PromptWrite pending[2]{};
+        float* const extra_updates = spare ? reinterpret_cast<float*>(spare + bytes) : nullptr;
         bool stopped = false;
         for (int bi = 0; S > 1 && bi < (int) m_.blocks().size(); ++bi) {
             progress(bi);
             // The host runs well ahead of the card, so a stop is looked for every few blocks after the card has caught up
             // (it is idle for the time the next launches take). A stopped pass leaves the session stale, as a stop between
             // passes does: nothing continues from it.
-            if (stop_ && *stop_ && bi > 0 && bi % kStopEvery == 0) {
+            if (stop_ && *stop_ && bi > 0 && bi % (offset || spare ? kStopEvery / 2 : kStopEvery) == 0) {
                 cudaStreamSynchronize(stream_);
                 if ((*stop_)()) {
                     stopped = true;
@@ -124,11 +395,32 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
                 }
             }
             for (int s = 0; s < S; ++s) {
-                prompt_->use(s);
+                select(s);
                 prompt_->hold(s + 1 < S);
                 if (grouped) prompt_->set_kv_pass(at(s) + n_of(s));
                 prompt_->set_kv_chunk(at(s) + n_of(s));
-                body(w, n_of(s), 0, keys_of(at(s) + n_of(s) - 1), false, bi, 0, at(s) + n_of(s));
+                // Only a preceding prompt chunk of this same block could have left its
+                // expanded GDP matrix in the shared tail. Nothing survives a pass boundary.
+                const bool repeat_gdp = s && w.prompt_rows(n_of(s - 1));
+                PromptUpdates updates(w, joined, extra_updates, s);
+                PromptWrite* const carry = joined || extra_updates ? pending + s : nullptr;
+                body(w, n_of(s), 0, keys_of(at(s) + n_of(s) - 1), false, bi, 0, at(s) + n_of(s), cuts(s), {},
+                     repeat_gdp, carry, extra_updates != nullptr);
+                if (whole && s == view.chunk) {
+                    // The next chunk will advance this layer. Both stores
+                    // stay on the stream that committed its uncut state.
+                    const auto& block = m_.blocks()[bi];
+                    if (block.b.kind == Kind::Gdp) {
+                        const size_t sf = (size_t) g_.gdp.heads * kGdpV * kGdpK;
+                        const size_t hf = (size_t) (g_.gdp.conv - 1) * g_.gdp.conv_cols();
+                        const size_t q = (size_t) block.state;
+                        if (cudaMemcpyAsync(gs_win_ + q * sf, gs_ + q * sf, sf * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                            cudaMemcpyAsync(rec_in_ + q * hf, gconv_ + q * hf, hf * sizeof(float),
+                                            cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
+                            throw std::runtime_error("mistral5: copying a complete prompt chunk");
+                    }
+                }
             }
         }
         prompt_->hold(false);
@@ -138,15 +430,27 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
             return prompt_end(err);
         }
         for (int s = 0; s < S; ++s) {
-            prompt_->use(s);
+            select(s);
             const int n = n_of(s);
             const int64_t p0 = at(s);
             const int32_t* tk = tokens_of(s);
             if (S > 1) {
                 const StreamRead read{m_.readout(), m_.output_norm(), w.hn, nullptr};
-                stream_step(w.streams, nullptr, nullptr, nullptr, nullptr, g_.max_forget, &read, 1, g_.rms_eps, n, E, stream_);
+                const PromptWrite last = extra_updates ? pending[s] : PromptWrite{};
+                stream_step(w.streams, last.u, last.u2, last.write, last.retain,
+                            g_.max_forget, &read, 1, g_.rms_eps, n, E, stream_);
             }
             if (!m_.mtp()) continue;
+            // Each saved suffix will supply its own first token on restore.
+            const auto tap = [&](int cut, float* dst) {
+                return cut == 0 || cudaMemcpyAsync(dst, w.hn + (size_t) (cut - 1) * E, (size_t) E * sizeof(float),
+                                                   cudaMemcpyDeviceToDevice, stream_) == cudaSuccess;
+            };
+            if (!tap(view.rows_in(s), tap_) || !tap(prior.rows_in(s), tap_ + E) ||
+                !tap(nearby.rows_in(s), tap_ + 2 * E) || !tap(interior.rows_in(s), tap_ + 3 * E)) {
+                err = "copying a document checkpoint row";
+                return false;
+            }
             std::vector<int32_t> next((size_t) n);
             for (int i = 0; i < n; ++i) next[(size_t) i] = tk ? tk[i] : g_.img_token;
             if (p0 > 0 && mtp_next_ == p0 - 1) {   // the row before: its state is h_last_
@@ -157,19 +461,36 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
             cudaMemcpyAsync(h_last_, w.hn + (size_t) (n - 1) * E, (size_t) E * 4, cudaMemcpyDeviceToDevice, stream_);
             mtp_next_ = p0 + n - 1;
         }
-        prompt_->use(0);
-    } catch (const std::exception& e) {
-        if (join_pending_) {
-            cudaStreamSynchronize(side_);
-            join_pending_ = false;
+        if (offset && cudaMemsetAsync(cells_ + offset, 0, (size_t) owned * bytes, stream_) != cudaSuccess) {
+            err = "clearing the prompt streams";
+            return false;
         }
-        scan_fork_ = -1;
+        if (stopped) {
+            rows = 0;
+            if (cudaStreamSynchronize(stream_) != cudaSuccess) {
+                err = "draining a cancelled prompt pass";
+                return false;
+            }
+            return true;
+        }
+    } catch (const std::exception& e) {
+        // A failed launch can unwind before the side stream records or joins its event.
+        (void) cudaStreamSynchronize(side_);
+        prompt_->drain_host();
         prompt_->hold(false);
         err = e.what();
         std::string rest;   // the path closes: nothing of this read is left for a next one
         (void) prompt_end(rest);
         return false;
     }
+    if (view.chunk >= 0) {
+        state_view(cp->view, gs_win_, rec_in_, tap_);
+        if (whole) cp->pos = pos0 + (int64_t) (view.chunk + 1) * R;
+    }
+    if (prior.chunk >= 0) state_view(extra->view, rec_conv_, rec_in_ + hist, tap_ + E);
+    if (nearby.chunk >= 0) state_view(near->view, w_.scores, w_.scores + gs_floats_, tap_ + 2 * E);
+    if (interior.chunk >= 0)
+        state_view(middle->view, w_.scores + plane_floats, w_.scores + plane_floats + gs_floats_, tap_ + 3 * E);
     win_pos_ = pos0 + rows;
     win_rows_ = 0;
     return check(err);
@@ -230,7 +551,16 @@ uint64_t PromptPath::room_shortfall(int64_t tokens, uint64_t free_bytes, uint64_
                                                     tier->mapped_ext(), tier->mapped_base());
     const bool direct = std::any_of(direct_.begin(), direct_.end(), [](char d) { return d != 0; });
     return prompt_room_shortfall(own, staging, kStageRoom, free_above, floor, borrowable.ext_bytes, borrowable.arena_bytes,
-                                 kv_grow_bytes, direct, direct ? layout_savings(want) : 0);
+                                 kv_grow_bytes, direct, 0);
+}
+
+// A full single-user part, with a safe chunk tail even on a narrow plan.
+// Leave shorter tails and explicit reproducibility on the usual split path.
+bool Session::prefill_checkpoint(int64_t pos, int64_t end) const {
+    return document_checkpoints() && g_.gdp.conv > 1 && g_.gdp.conv - 1 <= kRows &&
+           g_.gdp.heads * (1 + g_.gdp.n) % 4 == 0 &&
+           end >= 4096 && end <= 49152 && end % 4096 > chunk_from() && pos < end &&
+           pos >= end - 128 && pos % 4096 >= g_.gdp.conv - 1;
 }
 
 // A prompt piece: passes of chunks (PromptPath::begin sizes them to the piece and the card's room), a short tail in
@@ -253,10 +583,49 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
     stop_ = r.stop ? &r.stop : nullptr;
     if (!settle(r.pos, err)) return {model::Status::Error, "mistral5: " + err};
     hist_.resize((size_t) std::min<int64_t>(r.pos, (int64_t) hist_.size()));
-    m_.draft_ctx(r.tokens, r.n_tokens, -1, stream_);   // the prompt's tokens the draft vocabulary lacks
+    const bool alone = m_.slots() == 1 && !r.yield && !r.chunk_rows && !r.beside && !r.between && !r.others && !r.n_images;
+    constexpr int piece = PromptPath::kMaxChunk;
+    constexpr int boundary = 2 * piece;
+    const int64_t end = r.pos + r.n_tokens;
+    const bool plain = r.plain && alone && r.resumed_text && !r.images && !r.checkpoint && !r.captures &&
+        !r.more && !r.rows_after && !r.next_n && r.total_tokens == r.n_tokens && segs_.empty() &&
+        (r.pos == 0 || r.pos == boundary) && end >= boundary + 3 * piece / 4 && end <= boundary + piece &&
+        (int64_t) r.plain->ids.size() == end + 1 && r.tokens == r.plain->ids.data() + r.pos &&
+        m_.context() == (1 << 20) && m_.kv_fmt() == KvFmt::Fp8 && m_.mtp() && m_.drafts() == 3 &&
+        g_.n_embd == 3072 && g_.n_moe == 28 && g_.n_expert == 512 && g_.n_used == 10 &&
+        w_.R == kSoloRows && m_.experts()->off_card() && m_.tier() &&
+        m_.tier()->peers().empty() && !m_.tier()->spill().experts;
+    // DraftCtx visits missing vocabulary rows in last-use order. Use only the
+    // current request's verified text, without its anchor, just as a cold read.
+    const bool full_text = plain && r.pos == boundary;
+    if (!m_.draft_ctx(full_text ? r.plain->ids.data() : r.tokens, full_text ? end : r.n_tokens, -1, stream_))
+        return {model::Status::Error, "mistral5: the draft vocabulary update failed"};
     int done = 0;
-    bool windows = false;
     prompt_->judge_routed();
+    bool windows = prompt_windows(r.n_tokens, r.pos, alone, m_.experts()->has_draft_copies(),
+                                  m_.experts()->priority_ready());
+    // A stream of medium reads used to discard the outstanding plan on every miss.
+    // Publish finished rows before begin_window and enqueue the next group only
+    // after the prompt window launches and reserves its inputs.
+    // A bounded suffix on a restored session can keep its published tables too.
+    const bool resumed = alone && r.adaptive_copies && r.pos >= 1024 && r.pos + r.n_tokens <= 262144 &&
+                         r.n_tokens <= 832 && m_.experts()->has_draft_copies();
+    // Longer suffixes can reuse the tables only after all four priority layers are published.
+    // In-flight plans retain the 400 or 576 row limit imposed by filling_limit().
+    if (resumed && m_.experts()->priority_ready()) windows = true;
+    const bool progress_plan = alone && r.adaptive_copies && r.n_tokens >= 128 &&
+                               (r.pos + r.n_tokens <= 1024 || (resumed && r.n_tokens <= 576)) &&
+                               r.n_tokens <= m_.experts()->filling_limit();
+    // A repetitive restored tail can reuse the same transfer plan as an
+    // initial repetitive text. Never change a window with a plan in flight.
+    const bool repeat_tail = resumed && r.resumed_text && segs_.empty() &&
+                             selective_suffix(r.pos, r.n_tokens, r.total_tokens);
+    if (windows && r.adaptive_copies && (!r.pos || repeat_tail) && !progress_plan &&
+        m_.context() == (1 << 20) && g_.n_expert == 512 && g_.n_moe == 28 && g_.n_used == 10 &&
+        m_.stage_slot() == 3342336 && m_.experts()->off_card() && m_.tier() &&
+        !m_.tier()->frozen() && m_.tier()->peers().empty() && !m_.tier()->spill().experts &&
+        stage_repeated(r.tokens, r.n_tokens, r.total_tokens, r.more)) windows = false;
+    windows = windows || progress_plan;
     // With other slots the chunks end on the grid wherever the read starts (behind a cached prefix or a picture), also when a pass
     // of them comes in one call: the rows up to the next grid line go first, as a chunk of their own.
     const bool gridded = m_.slots() > 1;
@@ -268,27 +637,57 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
     const int last = (int) (whole % PromptPath::kMaxChunk);
     const int rides = whole > last && last > chunk_from() && last <= PromptPath::kTailRides ? last : 0;
     const int64_t in_chunks = last <= chunk_from() ? whole - last : whole;   // a shorter last piece runs in windows
+    // Only full interior chunks of a resumed, contiguous text span.
+    // Fresh reads keep their independent KV-tail plan. Callbacks do not
+    // affect the grouping, and the original last pass owns all captures.
+    const int four_until = alone && r.pos > 0 && !r.more && !r.next_n && !r.rows_after &&
+                           r.total_tokens == r.n_tokens && r.tokens && !r.plain && segs_.empty()
+        ? prompt_four_prefix(r.n_tokens) : 0;
+    bool edge = false;
     for (int t0 = 0; t0 < r.n_tokens;) {
         if (r.stop && r.stop()) break;
         prompt_->ride(t0 < lead ? 0 : rides);   // the lead's buffers are its own: as wide as when it comes in a call of its own
-        prompt_->expect(gridded && t0 >= lead ? rows_to_come(in_chunks, t0 - lead, prompt_->pass_limit() * kGridRows) : 0);
+        prompt_->expect(gridded && t0 >= lead ? rows_to_come(in_chunks, t0 - lead, prompt_->pass_limit() * kGridRows) : 0,
+                        t0 < four_until);
         const int64_t at = r.pos + t0;
         if (gridded && at % kGridRows == 0) windows = false;   // no room for the buffers before: a call of several chunks asks again at each
         // the chunks left, spread evenly over the passes they need (7 chunks, 3 a pass: 3, 2, 2), so the last pass is not a lone
         // short tail that waits for a whole sweep of the staging
         const int left = (t0 < lead ? lead : r.n_tokens) - t0;
         // Keep a short final read on the same window kernels as a single-chunk pass.
-        const int tail = left % PromptPath::kMaxChunk;
-        const int bulk = left > tail && tail <= chunk_from() ? left - tail : left;
+        const int bulk = prompt_bulk_rows(left, PromptPath::kMaxChunk, chunk_from());
         // the short last piece rides in the last pass, so it is not spread as a chunk of its own
         const int rem = bulk % PromptPath::kMaxChunk;
         const int ride = bulk > rem && rem > 0 && rem <= prompt_->tail_ride() ? rem : 0;
         const int chunks = (bulk - ride + PromptPath::kMaxChunk - 1) / PromptPath::kMaxChunk;
         const int passes_left = (chunks + prompt_->pass_limit() - 1) / prompt_->pass_limit();
         int n = std::min(bulk, (chunks + passes_left - 1) / passes_left * PromptPath::kMaxChunk + (passes_left == 1 ? ride : 0));
+        // Solo staging may include a short final chunk. Keep the peer placement's window tail out of that pass.
+        if (alone) n = prompt_lookahead(m_.prompt_peer_windows() ? bulk : left, PromptPath::kMaxChunk, true);
         if (t0 > 0 && !settle(at, err)) return {model::Status::Error, "mistral5: " + err};
-        if (!prefill_step(r.tokens + t0, nullptr, n, at, windows, err, r, t0)) return {model::Status::Error, "mistral5: " + err};
+        if (progress_plan && !m_.experts()->advance_prompt(err)) return {model::Status::Error, "mistral5: " + err};
+        if (!prefill_step(r.tokens + t0, nullptr, n, at, windows, err, r, t0, alone && segs_.empty() ? &r : nullptr))
+            return {model::Status::Error, "mistral5: " + err};
         if (n == 0) break;   // a stop inside the pass: its rows are not in
+        if (plain && !r.pos && r.plain->state) {
+            // Use the state already committed by a complete two-chunk pass.
+            // Never split a GDP scan or recollect a convolution from its suffix.
+            const bool staged = !windows && !win_rows_ && !shared_end_ && win_pos_ == at + n &&
+                mtp_next_ == win_pos_ - 1 && prompt_->chunk_rows() == piece && prompt_->pass_cap() == 2;
+            if (!t0 && n == boundary && staged && g_.gdp.conv > 1 && g_.gdp.conv - 1 <= kRows &&
+                gs_ && gs_win_ && gconv_ && rec_in_ && h_last_ && tap_) {
+                const size_t history = (size_t) g_.gdp_layers() * (g_.gdp.conv - 1) * g_.gdp.conv_cols();
+                if (cudaMemcpyAsync(gs_win_, gs_, gs_floats_ * sizeof(float), cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                    cudaMemcpyAsync(rec_in_, gconv_, history * sizeof(float), cudaMemcpyDeviceToDevice, stream_) != cudaSuccess ||
+                    cudaMemcpyAsync(tap_, h_last_, (size_t) g_.n_embd * sizeof(float), cudaMemcpyDeviceToDevice, stream_) != cudaSuccess)
+                    return {model::Status::Error, "mistral5: copying the pass checkpoint failed"};
+                edge = true;
+            } else {
+                // The scratch is idle only across a final staged pass. Any
+                // fallback to window kernels discards the unpublished view.
+                edge = edge && t0 == boundary && n == left && staged;
+            }
+        }
         hist_.insert(hist_.end(), r.tokens + t0, r.tokens + t0 + n);
         t0 += n;
         done = t0;
@@ -296,6 +695,20 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
         // Windows still owe rows, and the final boundary already has the caller's own checkpoint.
         if (r.checkpoint && !windows && n > kRows && t0 < r.n_tokens && win_rows_ == 0 &&
             win_pos_ == r.pos + t0 && (!m_.mtp() || mtp_next_ == win_pos_ - 1)) {
+            // A separate last pass has no preceding chunk in its own
+            // scratch. Reuse the checkpoint already offered after this
+            // complete pass. At most one more chunk may remain to read.
+            auto* tail = r.captures;
+            if (tail && tail->complete_chunks_only && tail->pos == r.pos && r.pos > 0 &&
+                !tail->earlier && !tail->nearby && !tail->interior && alone && m_.slots() == 1 &&
+                !shared_end_ && m_.mtp() && prompt_->began() && !prompt_->routed() &&
+                r.n_tokens > PromptPath::kMaxChunk && !r.more) {
+                const int width = prompt_->chunk_rows();
+                const int remaining = r.n_tokens - t0;
+                if (width >= 4096 && width <= PromptPath::kMaxChunk && n % width == 0 &&
+                    t0 % width == 0 && remaining > chunk_from() && remaining <= width)
+                    tail->pos = win_pos_;
+            }
             core::RunningState st;
             running_view(st);
             if (!r.checkpoint(win_pos_, st, err)) return {model::Status::Error, "mistral5: " + err};
@@ -315,18 +728,22 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
     if (done == r.n_tokens) {
         stale_ = false;
         cells_valid_ = r.pos + done;
+        if (edge && done > boundary) {
+            state_view(*r.plain->state, gs_win_, rec_in_, tap_);
+            r.plain->boundary = boundary;
+        }
     }
     return {};
 }
 
 // ---- [vision] a picture's block of rows (vision.hpp): its [IMG] rows the encoder's, its breaks and end the tokens' own.
-model::Result Session::encode_image(const uint8_t* data, size_t bytes, std::vector<float>& rows, int& n_rows,
-                                    model::ImageGrid& grid) {
+model::Result Session::image_tokens(std::vector<float>& brk, std::vector<float>& end) {
     ImageEncoder& enc = m_.encoder();
     if (!enc.staged()) return {model::Status::NotImplemented, "mistral5: started without --vision"};
     if (std::string e; !prompt_end(e)) return {model::Status::Error, "mistral5: " + e};
     const int E = g_.n_embd;
-    std::vector<float> brk((size_t) E), end((size_t) E);
+    brk.resize((size_t) E);
+    end.resize((size_t) E);
     std::vector<uint16_t> raw((size_t) E);
     for (int t = 0; t < 2; ++t) {
         const int64_t id = t == 0 ? g_.img_break : g_.img_end;
@@ -342,13 +759,20 @@ model::Result Session::encode_image(const uint8_t* data, size_t bytes, std::vect
             std::memcpy(o + i, &u, 4);
         }
     }
+    return {};
+}
+
+model::Result Session::encode_image(const uint8_t* data, size_t bytes, std::vector<float>& rows, int& n_rows,
+                                    model::ImageGrid& grid) {
+    std::vector<float> brk, end;
+    if (auto r = image_tokens(brk, end); !r.ok()) return r;
+    ImageEncoder::PreparedImage pic;
     std::string err;
-    Picture pic;
-    if (!enc.prepare(data, bytes, pic, err)) return {model::Status::Error, "mistral5: " + err};
-    // the encoder's buffers: what the card has free above the tier's floor, else slots the tier lends (copies) or
-    // grown ext slots it shrinks (homes) for the encode and restores after it (idea from #3055 by fortun8te)
-    const uint64_t room = ImageEncoder::region_bytes(m_.geo(), pic.plan.cols, pic.plan.rows);
+    if (!m_.encoder().prepare(data, bytes, pic, err)) return {model::Status::Error, "mistral5: " + err};
     if (m_.tp2()) {
+        ImageEncoder& enc = m_.encoder();
+        const uint64_t room = enc.region_bytes(pic.plan);
+        if (!room) return {model::Status::Error, "mistral5: a picture outside the encoder's plan"};
         TpExpertStore* ex = m_.tp_experts();
         size_t free_b = 0, total_b = 0;
         const uint64_t floor_b = ex->free_floor();
@@ -373,12 +797,99 @@ model::Result Session::encode_image(const uint8_t* data, size_t bytes, std::vect
         if (rc != 0) return {model::Status::Error, "mistral5: " + err};
         return {};
     }
+    int one = 1;
+    if (auto r = encode_prepared(&pic, one, brk.data(), end.data(), false); !r.ok()) return r;
+    rows = std::move(pic.planar);
+    n_rows = pic.plan.block_rows();
+    grid = {0, 0, pic.plan.w(), pic.plan.h()};
+    return {};
+}
+
+model::Result Session::encode_images(const std::vector<std::vector<uint8_t>>& files,
+                                     const std::function<bool(size_t, model::ImageEncoding&&)>& done) {
+    ImageEncoder& enc = m_.encoder();
+    const int cells = enc.group_cells();
+    if (files.size() < 2 || !cells || m_.tp2()) {
+        for (size_t i = 0; i < files.size(); ++i) {
+            model::ImageEncoding image;
+            auto r = encode_image(files[i].data(), files[i].size(), image.rows, image.n_rows, image.grid);
+            if (!r.ok()) return r;
+            if (!done(i, std::move(image))) return {model::Status::Error, "mistral5: writing the image rows failed"};
+        }
+        return {};
+    }
+    std::vector<float> brk, end;
+    if (auto r = image_tokens(brk, end); !r.ok()) return r;
+    for (size_t index = 0; index < files.size();) {
+        ImageEncoder::PreparedImage pics[ImageEncoder::group_limit()];
+        model::Result input;
+        int used = 0;
+        int64_t area = 0;
+        // Bound prepared data to two full grids. A file crossing that limit starts the next group.
+        while (used < ImageEncoder::group_limit() && index + used < files.size() && area < 2LL * cells) {
+            const auto& bytes = files[index + used];
+            auto& pic = pics[used];
+            std::string err;
+            pic.reuse = true;
+            const auto result = enc.prepare_bounded(bytes.data(), bytes.size(), pic, 2LL * cells - area, err);
+            if (result == ImageEncoder::Preparation::Deferred && used > 0) break;
+            if (result != ImageEncoder::Preparation::Ready) {
+                input = {model::Status::Error, "mistral5: " + (err.empty() ? std::string("invalid image grid") : err)};
+                break;
+            }
+            area += (int64_t) pic.plan.cols * pic.plan.rows;
+            ++used;
+        }
+        // Complete an accepted prefix before reporting a later bad input. Each callback gets
+        // the actual group size, including when the available VRAM reduced the group.
+        for (int at = 0; at < used;) {
+            int n = used - at;
+            if (auto r = encode_prepared(pics + at, n, brk.data(), end.data(), true); !r.ok()) return r;
+            for (int j = 0; j < n; ++j) {
+                auto& pic = pics[at + j];
+                const auto& p = pic.plan;
+                model::ImageEncoding image;
+                image.rows = std::move(pic.planar);
+                image.n_rows = p.block_rows();
+                image.grid = {0, 0, p.w(), p.h()};
+                image.group_size = (size_t) n;
+                if (!done(index + at + j, std::move(image))) return {model::Status::Error, "mistral5: writing the image rows failed"};
+            }
+            at += n;
+        }
+        if (!input.ok()) return input;
+        index += used;
+    }
+    return {};
+}
+
+model::Result Session::encode_prepared(ImageEncoder::PreparedImage* pics, int& count, const float* brk,
+                                       const float* end, bool reuse) {
+    ImageEncoder& enc = m_.encoder();
+    auto& pic = pics[0];
+    std::string err;
     core::ExpertTier* tier = m_.tier();
+    size_t free_b = 0, total_b = 0;
+    if (core::gpu_mem_info(&free_b, &total_b) != cudaSuccess) {
+        (void) cudaGetLastError();
+        free_b = 0;
+    }
+    // Additional residual rows may only use free room. If even two pictures would require
+    // shrinking the tier, run just the first with the ordinary single-image loan policy.
+    if (m_.vram_loan()) count = 1;
+    for (; count > 1; --count) {
+        const uint64_t bytes = enc.group_room(pics, count);
+        if (!bytes || !tier || free_b < bytes || free_b - bytes < tier->free_floor()) continue;
+        if (!enc.encode_group(pics, count, brk, end, err)) return {model::Status::Error, "mistral5: " + err};
+        return {};
+    }
+
+    // An individual picture can borrow copies or shrink homes (idea from #3055 by fortun8te).
+    const uint64_t room = enc.region_bytes(pic.plan);
+    if (!room) return {model::Status::Error, "mistral5: a picture outside the encoder's plan"};
     // During an external loan the reserved bytes may already be in use. Pay for the
     // encoder from the remaining copies and return only the segments it closed.
     const int64_t boundary = tier && m_.vram_loan() ? tier->mapped_base() : -1;
-    size_t free_b = 0, total_b = 0;
-    if (core::gpu_mem_info(&free_b, &total_b) != cudaSuccess) (void) cudaGetLastError();
     const uint64_t required = tier ? room + (boundary >= 0 ? 0 : tier->free_floor()) : 0;
     bool borrow = tier && tier_can_lend_for_prompt(tier->frozen()) && (boundary >= 0 || free_b < required);
     if (borrow) {
@@ -437,11 +948,23 @@ model::Result Session::encode_image(const uint8_t* data, size_t bytes, std::vect
                         std::to_string(free_b >> 20) + " MiB free)"};
         }
     }
-    grid = {};
-    const bool encoded = enc.encode(pic, brk.data(), end.data(), rows, n_rows, grid.w, grid.h, err);
+    auto encode = [&]() -> bool {
+        if (reuse) return enc.encode_group(&pic, 1, brk, end, err);
+        std::vector<float> rows;
+        int n = 0, w = 0, h = 0;
+        if (!enc.encode(pic, brk, end, rows, n, w, h, err)) return false;
+        pic.planar = std::move(rows);
+        return true;
+    };
+    bool encoded = false;
+    try {
+        encoded = encode();
+    } catch (const std::exception& e) {
+        err = e.what();
+    }
     if (borrow) {
-        std::string rerr;
-        if (!prompt_->restore_tier(stream_, rerr, boundary)) return {model::Status::Error, "mistral5: " + rerr};
+        std::string restore_error;
+        if (!prompt_->restore_tier(stream_, restore_error, boundary)) return {model::Status::Error, "mistral5: " + restore_error};
     }
     if (!encoded) return {model::Status::Error, "mistral5: " + err};
     return {};
@@ -521,6 +1044,42 @@ model::Result Session::prefill_embeddings(const float* rows, int n_rows, int64_t
     stale_ = false;
     cells_valid_ = pos + n_rows;
     return {};
+}
+
+// Only the unused tail of a mapped prompt loan is available here. Keep the
+// full layer separate from the pass buffers for as long as the path is open.
+bool PromptPath::reserve_kv_stage(std::string& err) {
+    if (!m_.kv_host_vmm() || boundary_ >= 0 || !bufs_.base || !bufs_.left || m_.context() <= 0) return true;
+    size_t free_b = 0, total_b = 0;
+    const cudaError_t mem = core::gpu_mem_info(&free_b, &total_b);
+    if (mem != cudaSuccess && mem != cudaErrorMemoryAllocation) {
+        free_all();
+        err = std::string("cannot query free memory for host KV staging: ") + cudaGetErrorString(mem);
+        return false;
+    }
+    if (mem != cudaSuccess) (void) cudaGetLastError();
+    const uint64_t keep = m_.tier()->free_floor() + kKvStageMargin;
+    const uint64_t spare = mem == cudaSuccess && free_b > keep ? free_b - keep : 0;
+    const uint64_t bytes = kv_stage_loan_bytes((uint64_t) m_.context(), kv_row_bytes(m_.kv_fmt()), bufs_.left, spare);
+    if (bytes) {
+        bufs_.left -= bytes;
+        kv_stage_ = bufs_.base + bufs_.left;
+        kv_stage_cap_ = bytes;
+        kv_stage_loan_ = true;
+    }
+    return true;
+}
+
+void PromptPath::free_kv_stage() {
+    if (kv_stage_ && !kv_stage_loan_) cudaFree(kv_stage_);
+    kv_stage_ = nullptr;
+    kv_stage_loan_ = false;
+    kv_stage_cap_ = 0;
+    kv_pass_end_ = 0;
+    kv_chunk_end_ = 0;
+    kv_pass_staged_ = 0;
+    kv_pass_layer_ = -1;
+    kv_copy_pending_ = false;
 }
 
 uint8_t* PromptPath::stage_kv_begin(int layer, const uint8_t* src, int64_t chunk_rows, int64_t pass_rows, size_t row_bytes,

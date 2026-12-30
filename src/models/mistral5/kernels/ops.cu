@@ -472,7 +472,18 @@ __global__ void gdp_gate_norm_kernel(const float* __restrict__ x, const float* _
 
 unsigned elems_grid(int64_t n) { return (unsigned) std::min<int64_t>((n + 255) / 256, 65535); }
 
+#include "gdp_window.cuh"
+
 }  // namespace
+
+void gdp_window_prep(const float* proj, const float* history, const float* weights, const float* x, const uint16_t* w_ab,
+                     const float* a_log, const float* dt, int rows, float* conv, float* rec, float* ab, void* stream) {
+    using joined_ab::prepare_kernel;
+    if (rows < 2 || rows > 4) basalt::throw_runtime("mistral5: gdp_window_prep expects two to four rows");
+    bk::launch_pdl(rows > 2 ? prepare_kernel<4> : prepare_kernel<2>, dim3(96 + 66 * rows),
+                   dim3(256), 0, (cudaStream_t) stream, proj, history, weights, x, w_ab, a_log, dt, rows, conv, rec, ab);
+    check("gdp_window_prep");
+}
 
 void embed_streams(const uint16_t* table, const int32_t* tokens, int rows, int width, float* streams, void* stream) {
     if (rows <= 0) return;
@@ -551,7 +562,8 @@ void gdp_conv_prep(const float* proj, int64_t ld, const float* w, const float* s
     if (rows <= 0) return;
     if (s.conv < 2 || s.conv > 9) basalt::throw_runtime("mistral5 gdp_conv_prep: 2 to 9 taps");
     const int cols = s.conv_cols();
-    bk::launch_pdl(gdp_conv_prep_kernel, dim3((unsigned) (cols / kGdpK + 1), (unsigned) rows), dim3(kGdpK), 0,
+    if (!ab && rows > kSoloRows) basalt::throw_runtime("mistral5 gdp_conv_prep: decay buffer required");
+    bk::launch_pdl(gdp_conv_prep_kernel, dim3((unsigned) (cols / kGdpK + (ab != nullptr)), (unsigned) rows), dim3(kGdpK), 0,
                    (cudaStream_t) stream, proj, ld, w, const_cast<float*>(state), cols, s.conv, out, in_copy, ab, ld_ab, a_log, dt_bias,
                    s.heads, s.n);
     check("gdp_conv_prep");
@@ -651,6 +663,7 @@ void gdp_scan(const float* conv, const float* ab, int64_t ld_ab, const float* st
 
 void gdp_commit(const float* conv, const float* ab, float* state, int layers, int kept, const GdpShape& s, void* stream) {
     if (layers <= 0 || kept <= 0) return;
+    if (kept > (layers == 1 ? kSoloRows : kRows)) basalt::throw_runtime("mistral5 gdp_commit: rows");
     const dim3 grid((unsigned) ((s.heads * kGdpV + kScanWarps - 1) / kScanWarps), (unsigned) layers);
     const auto launch = [&](auto kernel) {
         bk::launch_pdl(kernel, grid, dim3(kScanWarps * 32), 0, (cudaStream_t) stream, conv, ab, state, kept, s.heads);
@@ -719,3 +732,5 @@ void gdp_gate_norm(const float* x, const float* gate, int64_t ld, const float* w
 #include "gdp_conv_segs.cuh"
 
 }  // namespace basalt::models::mistral5
+
+#include "gdp_prompt.cuh"

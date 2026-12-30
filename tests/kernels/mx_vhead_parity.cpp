@@ -379,7 +379,7 @@ int main(int argc, char** argv) {
     int* d_cf = nullptr;
     ck(cudaMalloc(&d_cf, sizeof(int)), "col_from");
 
-    const std::vector<int> widths = {1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16, 32, 40, 64};
+    const std::vector<int> widths = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 40, 64};
     auto run_set = [&](const char* set, const float* scale) {
         for (int c = 0; c < MT; ++c)
             for (int i = 0; i < n_in; ++i)
@@ -519,7 +519,7 @@ int main(int argc, char** argv) {
             // To a depth (a min_p list with no top_k): every row within it of the best is exact, by the exact logits and
             // by the copy's less the margin, and every other row is the full call's or its exact bits.
             long depth_bad = 0;
-            for (float depth : {7.0f, 12.0f}) {
+            for (float depth : {5.375f, 7.0f, 12.0f}) {
                 k::mx_vhead(proxy, w, xq, y1, n_in, rows, nc, scratch, s, nullptr, 0, depth);
                 ck(cudaStreamSynchronize(s), "depth");
                 std::vector<float> d(b.size());

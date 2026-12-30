@@ -112,7 +112,7 @@ bool PromptPath::start_routed(std::string& err) {
     const bool told = routed_pins_left(left), backed = routed_room_backed(all_locked_, told, left, room.pinned());
     if (probed && backed && routed_open()) {
         basalt::log::info("basalt mistral5", "prompt path: routed reads hold %llu MiB of the %llu MiB of RAM the experts left",
-                          (unsigned long long) ((room.pinned() + room.pageable) >> 20),
+                          (unsigned long long) ((room.allocated_pins(m_.slots()) + room.pageable) >> 20),
                           (unsigned long long) ((m_.tier_ram_room() - m_.tier()->ram_bytes()) >> 20));
     } else if (probed) {
         cudaGetLastError();
@@ -184,7 +184,8 @@ bool PromptPath::routed_pays(int rows) {
         for (int e = 0; e < g.n_expert; ++e)
             if ((off[(size_t) e] = tier->locate(l, e).dev == nullptr)) ++n, locked = tier->pinned_blob(l, e) != nullptr;
         const double copy_ms = copy_ms_.of(locked);
-        const RoutedSplit s = choices_.expect(l, off.data(), rows, 2 * std::min(n, kRoutedStage), bk::cpu::MAXT, copy_ms, job_ms_);
+        const auto price = routed_prices(locked && m_.slots() == 1, copy_ms, job_ms_);
+        const RoutedSplit s = choices_.expect(l, off.data(), rows, 2 * std::min(n, kRoutedStage), bk::cpu::MAXT, price.copy, price.job);
         split += routed_layer_ms(s, copy_ms, job_ms_);
         copies += n * copy_ms;
     }
@@ -224,8 +225,10 @@ void PromptPath::flush_copies(cudaMemcpyKind kind, cudaStream_t st) {
 // Open buffers wide enough for the read serve it both ways, but for a staging opened for a routed read alone; a pass when it was asked for as
 // many chunks (it may hold fewer, for want of room), or inside an external loan, where every pass is one chunk. False: begin() opens anew.
 bool PromptPath::take_open(cudaStream_t st, int rows) {
-    const bool pass = !staging_ || (!small_ && (boundary_ >= 0 || pass_serves(rows, rows_, pass_cap(), asked_, ride_, rode_)));
-    const bool routed = staging_ && chunk_by_chunk(rows, rows_, pass_slots(), pass) && routed_pays(std::min(rows, rows_));
+    // Routed reads need two contiguous banks. A compact pass has a shared tail.
+    if (shared_stage_) return rows <= rows_ && rows <= ShortStaging::limit;
+    const bool pass = !staging_ || (!small_ && (m_.slots() == 1 || boundary_ >= 0 || pass_serves(rows, rows_, pass_cap(), asked_, ride_, rode_)));
+    const bool routed = staging_ && !draft_stage_ && chunk_by_chunk(rows, rows_, pass_slots(), pass) && routed_pays(std::min(rows, rows_));
     if (!routed && !pass) return false;
     // the layers of a routed read before wrote their own entries: a pass reads its tables again
     if (routed_ && !routed && !write_tables(st)) return false;
@@ -267,8 +270,10 @@ bool PromptPath::routed_open() {
     act_stride_ = routed_act_stride(g.n_latent);
     for (int l = 0; l < g.n_moe; ++l) act_stride_ = std::max(act_stride_, (tier->fmt(l).act_bytes + 63) & ~(size_t) 63);
     const auto pin = [](void* p, size_t n) { return cudaHostAlloc((void**) p, n, cudaHostAllocMapped) == cudaSuccess; };
-    if (!pin(&ids_h_, room.choices) || !pin(&dst_h_, room.choices) || !pin(&lat_h_, room.latent) || !pin(&tab_h_, room.table) ||
-        !pin(&cpu_out_, room.pool) || cudaMalloc((void**) &ids_d_, room.choices) != cudaSuccess ||
+    // lat_h_ stays null when sharing. Only allocation bases ever reach routed_close().
+    if (!pin(&ids_h_, room.choices) || !pin(&dst_h_, room.choices) ||
+        (!room.share_latent(m_.slots()) && !pin(&lat_h_, room.latent)) ||
+        !pin(&tab_h_, room.table) || !pin(&cpu_out_, room.pool) || cudaMalloc((void**) &ids_d_, room.choices) != cudaSuccess ||
         !(acts_ = (uint8_t*) platform::alloc_aligned((size_t) kRoutedRows * act_stride_, 64)))
         return false;
     cnt_.assign((size_t) g.n_expert, 0);
@@ -285,9 +290,14 @@ void PromptPath::experts_routed(int l, const float* lat, const int32_t* ids, int
     core::ExpertTier* tier = m_.tier();
     const uint64_t slot = m_.stage_slot();
     const uint8_t* const* host = off_host_.data() + (size_t) l * NE;
+    // Routed layers use the session stream, including the previous turn's final scatter.
+    // This D2H follows that scatter. Its checked sync precedes all host work on this layer.
+    if (!lat_h_ && (m_.slots() != 1 || !cpu_out_ || cpu_pending_ || rows < 1 || rows > kRoutedRows))
+        throw std::runtime_error("mistral5 prompt: invalid shared latent buffer");
+    float* const host_lat = lat_h_ ? lat_h_ : cpu_out_ + routed_latent_offset(LT);
     const auto t0 = std::chrono::steady_clock::now();
     queue_copy(ids_h_, ids, (size_t) n * 4, cudaMemcpyDeviceToHost, st, "a layer's choices");
-    queue_copy(lat_h_, lat, (size_t) rows * LT * 4, cudaMemcpyDeviceToHost, st, "a layer's activations");
+    queue_copy(host_lat, lat, (size_t) rows * LT * 4, cudaMemcpyDeviceToHost, st, "a layer's activations");
     if (cudaStreamSynchronize(st) != cudaSuccess) throw std::runtime_error("mistral5 prompt: a layer's choices did not come back");
     if (link_timed_ > 0) {   // the copies of the routed layer before: a link that was held up when it was probed does not stay slow
         float ms = 0;
@@ -309,7 +319,8 @@ void PromptPath::experts_routed(int l, const float* lat, const int32_t* ids, int
         if (cnt_[(size_t) e] > 0) order_.push_back(e);
     std::stable_sort(order_.begin(), order_.end(), [&](int a, int b) { return cnt_[(size_t) a] > cnt_[(size_t) b]; });
     const bool locked = order_.empty() || tier->pinned_blob(l, order_[0]) != nullptr;   // the driver page-locks whole layers
-    const RoutedSplit split = routed_split(order_, cnt_, 2 * stage_n_, bk::cpu::MAXT, copy_ms_.of(locked), job_ms_);
+    const auto price = routed_prices(locked && m_.slots() == 1, copy_ms_.of(locked), job_ms_);
+    const RoutedSplit split = routed_split(order_, cnt_, 2 * stage_n_, bk::cpu::MAXT, price.copy, price.job);
     const int copies = split.copies, left = split.pool_rows;
     held_.clear();
     std::copy(up_h_.begin() + (size_t) l * NE, up_h_.begin() + (size_t) (l + 1) * NE, tab_h_);
@@ -352,10 +363,12 @@ void PromptPath::experts_routed(int l, const float* lat, const int32_t* ids, int
         const bk::cpu::NativeFmt* f = late_f_ = &tier->fmt(l);
         bk::cpu::ExpertPool* pool = tier->pool();
         // (a system out of threads runs it when the merge asks for it)
-        cpu_fut_ = std::async(std::launch::async | std::launch::deferred, [this, f, pool, rows, LT] {
+        cpu_fut_ = std::async(std::launch::async | std::launch::deferred, [this, f, pool, rows, LT, host_lat] {
             const auto t = std::chrono::steady_clock::now();
+            // Finish every marked row, including late turns, into independent storage
+            // before a worker can overwrite the shared FP32 input with an output row.
             for (int r = 0; r < rows; ++r)
-                if (quant_[(size_t) r]) bk::cpu::native_quant_act(*f, lat_h_ + (size_t) r * LT, acts_ + (size_t) r * act_stride_);
+                if (quant_[(size_t) r]) bk::cpu::native_quant_act(*f, host_lat + (size_t) r * LT, acts_ + (size_t) r * act_stride_);
             pool->run_split_multi_native(*f, jobs_.data(), (int) jobs_.size());
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
         });
@@ -370,7 +383,7 @@ void PromptPath::experts_routed(int l, const float* lat, const int32_t* ids, int
     queue_copy((void*) (up_ptrs_ + (size_t) l * NE), tab_h_, (size_t) NE * sizeof(void*), cudaMemcpyHostToDevice, st, "a layer's expert table");
     queue_copy((void*) (dn_ptrs_ + (size_t) l * NE), tab_h_ + NE, (size_t) NE * sizeof(void*), cudaMemcpyHostToDevice, st, "a layer's expert table");
     expert_products(g, eb_, reinterpret_cast<const unsigned long long*>(up_ptrs_ + (size_t) l * NE),
-                    reinterpret_cast<const unsigned long long*>(dn_ptrs_ + (size_t) l * NE), route_act_, rows, ids_d_, rows,
+                    reinterpret_cast<const unsigned long long*>(dn_ptrs_ + (size_t) l * NE), xq_lat_, rows, ids_d_, rows,
                     (int64_t) rows * g.n_used, out, st, tier->fmt(l).sparse_down, tier->fmt(l).down_sectors);
     ++r_layers_, r_copies_ += (uint64_t) copies, r_cpu_ += (uint64_t) cpu_n_ + late_.size(), r_off_ += (uint64_t) off;
 }

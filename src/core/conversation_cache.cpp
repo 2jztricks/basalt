@@ -23,7 +23,9 @@ bool conversation_keeps_latest_turn(const std::vector<ConversationCheckpoint>& c
 }
 
 size_t ConversationKv::bytes() const {
-    return k.bytes() + v.bytes() + k_scale.bytes() + v_scale.bytes() + pooled.bytes();
+    return k.bytes() + v.bytes() + k_scale.bytes() + v_scale.bytes() + pooled.bytes() +
+           (prefix ? sizeof(ConversationPrefix) + prefix->storage.bytes() : 0) +
+           (prefix && prefix->parent ? sizeof(ConversationPrefix) + prefix->parent->storage.bytes() : 0);
 }
 
 size_t ConversationKvReuse::bytes() const {
@@ -127,7 +129,8 @@ size_t ConversationCache::recyclable_slot_segments() const {
     size_t n = 0;
     for (const auto& layer : image.kv)
         n += layer.k.full_segments() + layer.v.full_segments() + layer.k_scale.full_segments() +
-             layer.v_scale.full_segments() + layer.pooled.full_segments();
+             layer.v_scale.full_segments() + layer.pooled.full_segments() +
+             (layer.prefix && layer.prefix.use_count() == 1 ? layer.prefix->storage.full_segments() : 0);
     return n;
 }
 
@@ -144,6 +147,10 @@ void ConversationCache::recycle_slot(SavedConversation&& image, size_t limit, bo
     if (limit < ConversationBuffer::segment_bytes || before >= limit) return;
     const size_t image_before = image.bytes();
     for (auto& layer : image.kv) {
+        if (layer.prefix && layer.prefix.use_count() == 1) {
+            segment_pool_.recycle(layer.prefix->storage, limit);
+            layer.prefix.reset();
+        }
         segment_pool_.recycle(layer.k, limit);
         segment_pool_.recycle(layer.v, limit);
         segment_pool_.recycle(layer.k_scale, limit);
@@ -257,13 +264,68 @@ bool ConversationCache::holds(size_t incoming, size_t held, size_t warm_credit) 
     return budget_holds(enabled(), budget_, prefault_bytes(), incoming, held, warm_credit);
 }
 
-bool ConversationCache::make_room(size_t incoming, size_t held, size_t warm_credit) {
-    held = budget_room_held(held, warm_credit, prefault_bytes());   // saturates; the budget test below refuses the overflow
-    if (!enabled() || held > budget_ || incoming > budget_ - held) return false;
-    // Drop optional retained K/V before evicting parked conversations (same accounted_bytes() currency as admission).
-    if (accounted_bytes() > budget_ - held - incoming) drop_reuse();
-    while (entries_.size() - slot_count_ >= slots_ || accounted_bytes() > budget_ - held - incoming) {
-        const auto cause = accounted_bytes() > budget_ - held - incoming ? ConversationDrop::Budget : ConversationDrop::Count;
+// Prefer a redundant cut to a whole conversation. For a known deficit, keep those cuts when an
+// eviction is inevitable and reconsider after it. An interrupted park may lack the later turn
+// that distinguishes this branch from another with the same root.
+bool ConversationCache::trim_append_leaf(size_t need) {
+    if (!enabled() || spill_ || !need) return false;
+    SavedConversation* first = nullptr;
+    size_t at = 0;
+    for (auto& e : entries_) {
+        if (!e.stage_images.empty()) continue;
+        const auto& chain = e.checkpoints;
+        for (size_t i = 0; i < chain.size(); ++i) {
+            const auto& c = chain[i];
+            if (!c.append_leaf || c.source != ConversationCheckpoint::kPeriodic || c.anchor ||
+                c.ids.empty() || !c.imgs.empty() || !c.stage_parts.empty()) continue;
+            if (std::none_of(chain.begin(), chain.end(), [&](const auto& next) {
+                    return next.source == ConversationCheckpoint::kTurnEnd && next.ids.size() > c.ids.size();
+                })) continue;
+            if (!first) {
+                first = &e;
+                at = i;
+            }
+            const size_t n = c.bytes();
+            if (n < need) {
+                need -= n;
+                continue;
+            }
+            // Erase retains vector capacity. The shared prefix, K/V locks and park count are unchanged.
+            auto& checks = first->checkpoints;
+            const size_t bytes = checks[at].bytes();
+            checks.erase(checks.begin() + (std::ptrdiff_t) at);
+            bytes_ -= bytes;
+            if (first->from_slot) slot_bytes_ -= bytes;
+            freed_ += bytes;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ConversationCache::make_room(ConversationCharge incoming, ConversationCharge held, size_t warm_credit) {
+    const size_t reserved = budget_room_held(held.bytes, warm_credit, prefault_bytes());
+    const size_t add = incoming.beside(held.prefix);
+    if (!enabled() || reserved > budget_ || add > budget_ - reserved) return false;
+    const size_t room = budget_ - reserved - add;
+    // The restoring image and the capture may also share with different parked
+    // images. Recheck both after each eviction, including the last resident owner.
+    auto excess = [&]() {
+        const size_t common = resident(held.prefix) + resident(incoming.prefix, held.prefix);
+        const size_t used = accounted_bytes() - common;
+        return used > room ? used - room : size_t(0);
+    };
+    // Retained K/V is optional active storage: dropped FIRST, before any parked conversation is evicted (the
+    // RAM-shed contract). Eviction then runs on the same currency admission uses - accounted_bytes(), retained
+    // K/V included - so a slot whose K/V was accounted at admission is counted when making room.
+    if (excess()) drop_reuse();
+    for (;;) {
+        const size_t need = excess();
+        if (entries_.size() - slot_count_ < slots_) {
+            if (!need) break;
+            if (trim_append_leaf(need)) continue;
+        }
+        const auto cause = need ? ConversationDrop::Budget : ConversationDrop::Count;
         if (evict_oldest(false, cause)) continue;
         if (evict_oldest(true, cause)) continue;
         break;
@@ -304,6 +366,7 @@ ConversationCache::LockFigures ConversationCache::insert_slot(SavedConversation&
     const size_t room = enabled() ? budget_ - n - prefault_bytes() : 0;
     if (enabled() && accounted_bytes() > room) drop_reuse();
     while (enabled() && accounted_bytes() > room) {
+        if (trim_append_leaf(accounted_bytes() - room)) continue;
         if (evict_oldest(false, ConversationDrop::Budget, recycle_limit)) continue;
         if (evict_oldest(true, ConversationDrop::Budget, recycle_limit)) continue;
         break;
@@ -337,7 +400,7 @@ size_t ConversationCache::drop_superseded(const std::vector<int32_t>& ids, const
 
 size_t ConversationCache::clear() {
     const size_t freed = bytes();
-    for (const auto& e : entries_) lock_image(e, false);   // a spilled one lives on in spilled_, unlocked
+    for (auto& e : entries_) lock_image(e, false);   // a spilled one lives on in spilled_, unlocked
     if (spill_) for (auto& e : entries_) spilled_.push_back(std::move(e));
     else freed_ += bytes_;
     entries_.clear();
@@ -351,22 +414,46 @@ size_t ConversationCache::clear() {
     return freed;
 }
 
-bool ConversationCache::put(SavedConversation&& image, size_t held) {
-    const size_t n = image.bytes();
-    if (!enabled() || held > budget_ || n > budget_ - held) return false;   // make_room's refusal, first
+bool ConversationCache::put(SavedConversation&& image, ConversationCharge held) {
+    const ConversationCharge n{image.bytes(), image.host_prefix()};
+    if (!enabled() || held.bytes > budget_ || n.beside(held.prefix) > budget_ - held.bytes) return false;
     drop_superseded(image.live.ids, image.live.imgs, image.checkpoints, image.adapter);
     return insert_budgeted(std::move(image), held);
 }
 
-bool ConversationCache::insert_budgeted(SavedConversation&& image, size_t held) {
-    const size_t n = image.bytes();
+bool ConversationCache::insert_budgeted(SavedConversation&& image, ConversationCharge held) {
+    const ConversationCharge n{image.bytes(), image.host_prefix()};
     if (!make_room(n, held)) return false;
     image.from_slot = false;
     image.parked_at = image.last_hit = conversation_monotonic_ns();   // a re-park after take() keeps `hits`
+    const size_t add = n.bytes - resident(n.prefix);
     entries_.push_back(std::move(image));
-    bytes_ += n;
+    bytes_ += add;
     lock_image(entries_.back(), true);
     return true;
+}
+
+// Only payloads with identical ownership qualify. Entries are few, and normal
+// images take the null branch. Other users need not belong to this cache.
+size_t ConversationCache::resident(const ConversationPrefix* p, const ConversationPrefix* except) const {
+    size_t n = 0;
+    if (!p) return 0;
+    for (const auto* part : p->parts()) {
+        if (!part || (except && except->owns(part))) continue;
+        for (const auto& e : entries_) {
+            const auto* owner = e.host_prefix();
+            if (!e.from_slot && owner && owner->owns(part)) {
+                n += part->storage.size();
+                break;
+            }
+        }
+    }
+    return n;
+}
+
+size_t ConversationCache::departing(const SavedConversation& e) const {
+    const ConversationCharge n = e.charge();
+    return n.bytes - resident(n.prefix);
 }
 
 bool ConversationCache::covers(const SavedConversation& image, const std::vector<int32_t>& ids,
@@ -396,13 +483,13 @@ bool ConversationCache::supersedes(const SavedConversation& older, const std::ve
     });
 }
 
-ConversationCache::LockFigures ConversationCache::lock_image(const SavedConversation& e, bool on) {
+ConversationCache::LockFigures ConversationCache::lock_image(SavedConversation& e, bool on) {
     LockFigures img;
     if (range_lock_ == nullptr) return img;
     if (on) {
         const size_t cap = cap_of_ ? cap_of_() : 0;   // what the tier may hold locked, as the machine stands
         bool refused = false;
-        each_kv_range(e, [&](const void* p, size_t n) {
+        each_kv_range(e, &refused, [&](const void* p, size_t n) {
             if (refused || locked_ >= cap) { skipped_ += n; img.skipped += n; return; }
             const size_t ask = std::min(n, cap - locked_);
             size_t bytes = range_lock_->lock(p, ask);
@@ -423,7 +510,7 @@ ConversationCache::LockFigures ConversationCache::lock_image(const SavedConversa
         });
         return img;
     }
-    each_kv_range(e, [&](const void* p, size_t) {
+    each_kv_range(e, nullptr, [&](const void* p, size_t) {
         const auto it = locked_ranges_.find(p);
         if (it == locked_ranges_.end()) return;
         range_lock_->unlock(p, it->second);
@@ -435,12 +522,12 @@ ConversationCache::LockFigures ConversationCache::lock_image(const SavedConversa
 
 void ConversationCache::drop_image(SavedConversation& gone, size_t recycle_limit, bool replace_pool) {
     recycle_slot(std::move(gone), recycle_limit, replace_pool);
-    freed_ += gone.bytes();
+    freed_ += departing(gone);
 }
 
-void ConversationCache::forget(const SavedConversation& e) {
+void ConversationCache::forget(SavedConversation& e) {
     lock_image(e, false);
-    const size_t n = e.bytes();
+    const size_t n = departing(e);
     bytes_ -= n;
     if (e.from_slot) { slot_bytes_ -= n; --slot_count_; }
 }

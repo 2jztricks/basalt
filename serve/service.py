@@ -165,7 +165,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
         arrived = getattr(self.request_ctx, "arrived", None) or time.time()
         # when the engine starts reading the prompt; an engine that does not say has no queue of its own, so the
         # request is admitted when the server hands it over
-        stamps, takes_stamps = {}, "stamps" in inspect.signature(self.engine.generate).parameters
+        generate_params = inspect.signature(self.engine.generate).parameters
+        stamps, takes_stamps = {}, "stamps" in generate_params
         kv_refused = None                               # "admit" or "grow": the KV pool had no room for it
         with self.status_lock:
             self.status["queued"] += 1
@@ -262,6 +263,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                             more = {**more, "pin_session": True}
                         if takes_stamps:
                             more = {**more, "stamps": stamps}
+                        if "on_resume" in generate_params:
+                            more = {**more, "on_resume": lambda: self._note_read_reused(st)}
                         pass_sampling, phase_thinking = phase_sampling(sampling, thinking, may_think)
                         phase_stopped = False
                         if isinstance(ids, PromptText) and ids.clip and not isinstance(prompt, PromptText):
@@ -296,7 +299,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                         opens = False                   # the thinking is over: write the forced call's opening
                         forced_answer_lead = None       # overrides answer_lead_for(tools) when reopened thinking is closed
                         has_more = getattr(self.engine, "has_buffered_token", None)
-                        mark_chars = tuple(dict.fromkeys((
+                        mark_chars = frozenset((
                             "<",
                             "[",
                             *(s[0] for s in (getattr(self, "marks", None) or {}).values() if isinstance(s, str) and s),
@@ -306,7 +309,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                 getattr(parser, "call_close", ""),
                                 *(getattr(parser, "openers", ()) or ()),
                             ) if isinstance(s, str) and s),
-                        )))
+                        ))
                         pending_pieces: list[str] = []
                         pending_ev: Event | None = None
 
@@ -332,7 +335,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                 pending_ev = None
                             return out_evs
 
-                        def _drain_pending():
+                        def _drain_pending(count):
                             nonlocal answered, last_print, pending_ev
                             if pending_pieces:
                                 merged = "".join(pending_pieces)
@@ -340,7 +343,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                 evs_out = cut(parser.feed(merged))
                                 if not answered and any(ev.kind in ("content", "tool_start", "tool_call") for ev in evs_out):
                                     answered = True
-                                self._note(n, evs_out, st, rate)
+                                self._note(count, evs_out, st, rate)
                                 last_print = self._progress(last_print, st=st)
                                 return _coalesce(evs_out, True)
                             if pending_ev is not None:
@@ -364,7 +367,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                     # a block dialect is still "between" before its thinking block opens (same rule as may_think)
                                     capped = bool(budget) and may_think and budget - thought >= cap
                                 if t is None:               # a progress line or a heartbeat, neither an answer
-                                    for _ev in _drain_pending():
+                                    for _ev in _drain_pending(n):
                                         yield "event", _ev
                                     if isinstance(ids, PromptText) and ids.n is not None and st.get("prompt_tokens") != ids.n:
                                         with self.status_lock:  # the engine has counted the prompt
@@ -378,9 +381,13 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                     notified = True
                                     on_taken()               # the engine has the prompt: it is answering it
                                 n += 1
+                                if live is not None:
+                                    live.decoded = n
+                                    if live.t_decode is None:
+                                        live.t_decode = time.monotonic()
                                 if t in self.stop_ids:
-                                    for _ev in _drain_pending():
-                                        yield "event", _ev
+                                    for prev in _drain_pending(n - 1):
+                                        yield "event", prev
                                     # When calls close the current message, the close marker flushes any held text.
                                     if (not closed_early
                                             and (can_close_thinking(parser, detok)
@@ -431,7 +438,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                         and not rejected
                                         and state0 in ("content", "reasoning")
                                         and at_text_boundary(parser, detok)
-                                        and not any(ch in piece for ch in mark_chars)):
+                                        and mark_chars.isdisjoint(piece)):
                                     if state0 == "content":
                                         pending_pieces.append(piece)
                                         continue
@@ -443,9 +450,14 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                             continue
                                 raw_piece = piece
                                 if pending_pieces:
-                                    pending_pieces.append(piece)
-                                    piece = "".join(pending_pieces)
-                                    pending_pieces.clear()
+                                    if mark_chars.isdisjoint(piece):
+                                        pending_pieces.append(piece)
+                                        piece = "".join(pending_pieces)
+                                        pending_pieces.clear()
+                                    else:
+                                        # A control ID must not alter how the parser treats preceding whitespace.
+                                        for prev in _drain_pending(n - 1):
+                                            yield "event", prev
                                 evs = cut(parser.feed(piece))
                                 if retry_call and call_start is None and parser.state == "call":
                                     call_start = len(raw_ids) - 1
@@ -487,7 +499,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                         with self.status_lock:
                                             st["reused"] = min(int(run_last["reused"]), len(ids))
                                 last_print = self._progress(last_print, st=st)
-                                for ev in _coalesce(evs, not more_now):
+                                outgoing = _coalesce(evs, not more_now) if more_now or pending_ev is not None else evs
+                                for ev in outgoing:
                                     yield "event", ev
                                 if evs:
                                     last_out = time.monotonic()
@@ -573,7 +586,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                                         break
                             else:
                                 drained = True
-                            for _ev in _drain_pending():
+                            for _ev in _drain_pending(n):
                                 yield "event", _ev
                         except EngineDied as e:
                             finish = "error"
@@ -619,6 +632,8 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                         if reused0 is None and isinstance(run_last, dict) and run_last is not engine_last0 \
                                 and run_last.get("reused") is not None:
                             reused0 = min(int(run_last["reused"]), len(ids))    # later passes extend this reply
+                            if live is not None:
+                                live.reused0 = reused0                          # the live timings keep this first split
                             prompt_ms0 = run_last.get("prompt_ms")    # the prompt is read in that run only
                             if prompt_ms0 is not None:
                                 with self.status_lock:
@@ -729,6 +744,10 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceStre
                             wrap_up = wrap_up or ("loop" if looped else "budget")
                         for t in extra:
                             n += 1
+                            if live is not None:
+                                live.decoded = n
+                                if live.t_decode is None:
+                                    live.t_decode = time.monotonic()
                             raw_ids.append(t)
                             thinking_n += parser.state == "reasoning"
                             state0 = parser.state

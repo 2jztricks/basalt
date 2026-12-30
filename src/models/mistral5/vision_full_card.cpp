@@ -73,13 +73,13 @@ int main(int argc, char** argv) {
     }
     const int fd = basalt::platform::open_fd_utf8(model_path);
     ImageEncoder enc;
-    if (!enc.stage(pack, fd, err)) return std::printf("stage: %s\n", err.c_str()), 1;
+    if (!enc.stage(pack, fd, true, err)) return std::printf("stage: %s\n", err.c_str()), 1;
 
     // the largest picture, which takes the largest region
     const int side = pack.geo.v_image;
     const ImagePlan p = plan_image(side, side, side);
     const std::vector<float> planar = planar_of(p);
-    const size_t region = ImageEncoder::region_bytes(pack.geo, p.cols, p.rows);
+    const size_t region = enc.region_bytes(p);
 
     // with memory to spare; this read also loads the encoder's kernels
     std::vector<float> roomy;

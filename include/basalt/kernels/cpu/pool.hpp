@@ -158,6 +158,8 @@ public:
     /// nothing changed, unless 2..kMaxGroups groups and at least as many workers (and on Windows).
     bool split_by_groups(const std::vector<std::vector<int>>& groups);
     static constexpr int kMaxGroups = 4;
+    /// Reserve the host core for the thread serving the doorbell and split workers by their L3 caches.
+    bool split_for_driver(std::thread& driver);
     int groups() const { return n_groups_; }
     /// The group of the processor the calling thread runs on (0 without split_by_groups).
     int group_here() const;
@@ -336,8 +338,11 @@ private:
     ExpertJobMulti* mjobs_ = nullptr;
     struct SplitBufMulti {
         alignas(64) float ff[MAXT][kNativeMaxFF];
-        alignas(64) float exl3_u[MAXT][kNativeMaxFF];   // pre-Hadamard up rows for 16-row EXL3 pool splitting
         ActQ a2[MAXT];
+    };
+    // Keep cold storage contiguous so touching the working rows cannot populate every huge page.
+    struct SplitExtra {
+        alignas(64) float exl3_u[MAXT][kNativeMaxFF];   // pre-Hadamard up rows for 16-row EXL3 pool splitting
         alignas(64) uint8_t hq[MAXT][kNativeHBytes];   // native down activations
     };
     const NativeFmt* nfmt_ = nullptr;
@@ -395,6 +400,8 @@ private:
     std::unique_ptr<sectors::Plan[]> sector_plans_;
     bool sector_plans_tried_ = false;
     std::vector<SplitBufMulti> split_multi_;
+    std::unique_ptr<SplitExtra[]> split_extra_;
+    int extra_ready_ = 0;   // prefix already initialized under batch_gate_
     struct Exl3PoolBuf;
     std::vector<std::unique_ptr<Exl3PoolBuf>> exl3_buf_;   ///< lazy once-per-expert prepped Exl3Act cache (empty for non-EXL3/STQ)
     PoolAffinity affinity_ = PoolAffinity::All;
