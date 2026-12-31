@@ -1,0 +1,49 @@
+reference basalt mistral5: peer GPU 1: 4292 experts
+reference basalt mistral5: VRAM expert tier 2.62 GiB, 29 of 512 experts per layer (6%); CPU pool 11 workers
+reference basalt mistral5: VRAM expert tier copies by layer (the model's weights): 40 40 40 36 38 36 28 27 31 23 25 23 26 24 28 21 27 22 30 28 27 21 22 22 23 23 27 30 53
+reference basalt mistral5: VRAM expert tier seed: 841 of 841 copy slots filled from the 364 experts a layer held in RAM
+reference basalt mistral5: peer projections active for one to four decode rows
+reference basalt mistral5: peer read rows=522 layers=28 peer_slots=171 main_uploads=2735 peer_uploads=2721 unchosen=5129 peer_pairs=97536 pairs=146160
+reference basalt serve: prompt 523 tokens = 0 reused + 523 read in 3985 ms (131.2 tok/s), net read in 3985 ms (131.2 tok/s), 96 generated in 1399 ms (68.6 tok/s), drafts accepted 56 of 97, 1 checkpoints
+reference basalt mistral5: peer read rows=1690 layers=28 peer_slots=171 main_uploads=3163 peer_uploads=3147 unchosen=3981 peer_pairs=314141 pairs=473200
+reference basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 614 ms (2754.0 tok/s), net read in 614 ms (2754.1 tok/s), 96 generated in 573 ms (167.5 tok/s), drafts accepted 56 of 105, 1 checkpoints
+reference basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=96 main_uploads=3568 peer_uploads=3554 unchosen=2819 reused=0 peer_pairs=470859 pairs=1149680 batches=176 GB0=21 G
+reference basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 814 ms (5043.5 tok/s), net read in 814 ms (5043.6 tok/s), 96 generated in 573 ms (167.5 tok/s), drafts accepted 51 of 93, 1 checkpoints
+reference [96, 96, 96] ['9f31262e243624dd5bb3d441fa3d9c0ec61c6315d5b0d36318603679bfd7352e', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', '8a407654cba563b1d83ae612fd3942027b2bcaf500cd486f5973f54398918c6e']
+gather basalt mistral5: peer GPU 1: 4292 experts
+gather basalt mistral5: VRAM expert tier 2.62 GiB, 29 of 512 experts per layer (6%); CPU pool 11 workers
+gather basalt mistral5: VRAM expert tier copies by layer (the model's weights): 40 40 40 36 38 36 28 27 31 23 25 23 26 24 28 21 27 22 30 28 27 21 22 22 23 23 27 30 53
+gather basalt mistral5: VRAM expert tier seed: 841 of 841 copy slots filled from the 364 experts a layer held in RAM
+gather basalt mistral5: peer projections active for one to four decode rows
+gather basalt mistral5: peer read rows=522 layers=28 peer_slots=171 main_uploads=2735 peer_uploads=2721 unchosen=5129 peer_pairs=97536 pairs=146160
+gather basalt serve: prompt 523 tokens = 0 reused + 523 read in 554 ms (943.2 tok/s), net read in 554 ms (943.2 tok/s), 96 generated in 588 ms (163.2 tok/s), drafts accepted 56 of 97, 1 checkpoints
+gather basalt mistral5: peer read rows=1690 layers=28 peer_slots=171 main_uploads=3163 peer_uploads=3147 unchosen=3981 peer_pairs=314141 pairs=473200
+gather basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 614 ms (2753.3 tok/s), net read in 614 ms (2753.4 tok/s), 96 generated in 573 ms (167.5 tok/s), drafts accepted 56 of 105, 1 checkpoints
+gather basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=96 main_uploads=3568 peer_uploads=3554 unchosen=2819 reused=0 peer_pairs=470859 pairs=1149680 batches=176 GB0=21 G
+gather basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 814 ms (5044.9 tok/s), net read in 814 ms (5044.9 tok/s), 96 generated in 573 ms (167.6 tok/s), drafts accepted 51 of 93, 1 checkpoints
+gather [96, 96, 96] ['9f31262e243624dd5bb3d441fa3d9c0ec61c6315d5b0d36318603679bfd7352e', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', '8a407654cba563b1d83ae612fd3942027b2bcaf500cd486f5973f54398918c6e']
+current basalt mistral5: peer GPU 1: 4292 experts
+current basalt mistral5: VRAM expert tier 2.62 GiB, 29 of 512 experts per layer (6%); CPU pool 11 workers
+current basalt mistral5: VRAM expert tier copies by layer (the model's weights): 40 40 40 36 38 36 28 27 31 23 25 23 26 24 28 21 27 22 30 28 27 21 22 22 23 23 27 30 53
+current basalt mistral5: VRAM expert tier seed: 841 of 841 copy slots filled from the 364 experts a layer held in RAM
+current basalt mistral5: peer projections active for one to four decode rows
+current basalt mistral5: peer read rows=522 layers=28 peer_slots=171 main_uploads=2735 peer_uploads=2721 unchosen=5129 peer_pairs=97536 pairs=146160
+current basalt serve: prompt 523 tokens = 0 reused + 523 read in 642 ms (814.5 tok/s), net read in 642 ms (814.5 tok/s), 96 generated in 630 ms (152.3 tok/s), drafts accepted 56 of 97, 1 checkpoints
+current basalt mistral5: peer read rows=1690 layers=28 peer_slots=171 main_uploads=3163 peer_uploads=3147 unchosen=3981 peer_pairs=314141 pairs=473200
+current basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 618 ms (2736.4 tok/s), net read in 618 ms (2736.5 tok/s), 96 generated in 620 ms (154.9 tok/s), drafts accepted 56 of 105, 1 checkpoints
+current basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=96 main_uploads=3568 peer_uploads=3554 unchosen=2819 reused=0 peer_pairs=470859 pairs=1149680 batches=176 GB0=21 G
+current basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 814 ms (5044.2 tok/s), net read in 814 ms (5044.3 tok/s), 96 generated in 616 ms (155.8 tok/s), drafts accepted 51 of 93, 1 checkpoints
+current [96, 96, 96] ['9f31262e243624dd5bb3d441fa3d9c0ec61c6315d5b0d36318603679bfd7352e', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', '8a407654cba563b1d83ae612fd3942027b2bcaf500cd486f5973f54398918c6e']
+candidate basalt mistral5: peer GPU 1: 4292 experts
+candidate basalt mistral5: VRAM expert tier 2.62 GiB, 29 of 512 experts per layer (6%); CPU pool 11 workers
+candidate basalt mistral5: VRAM expert tier copies by layer (the model's weights): 40 40 40 36 38 36 28 27 31 23 25 23 26 24 28 21 27 22 30 28 27 21 22 22 23 23 27 30 53
+candidate basalt mistral5: VRAM expert tier seed: 841 of 841 copy slots filled from the 364 experts a layer held in RAM
+candidate basalt mistral5: peer projections active for one to four decode rows
+candidate basalt mistral5: peer read rows=522 layers=28 peer_slots=171 main_uploads=2735 peer_uploads=2721 unchosen=5129 peer_pairs=97536 pairs=146160
+candidate basalt serve: prompt 523 tokens = 0 reused + 523 read in 555 ms (942.8 tok/s), net read in 555 ms (942.9 tok/s), 96 generated in 630 ms (152.3 tok/s), drafts accepted 56 of 97, 1 checkpoints
+candidate basalt mistral5: peer read rows=1690 layers=28 peer_slots=171 main_uploads=3163 peer_uploads=3147 unchosen=3981 peer_pairs=314141 pairs=473200
+candidate basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 618 ms (2738.1 tok/s), net read in 618 ms (2738.2 tok/s), 96 generated in 620 ms (154.8 tok/s), drafts accepted 56 of 105, 1 checkpoints
+candidate basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=96 main_uploads=3568 peer_uploads=3554 unchosen=2819 reused=0 peer_pairs=470859 pairs=1149680 batches=176 GB0=21 G
+candidate basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 814 ms (5045.5 tok/s), net read in 814 ms (5045.6 tok/s), 96 generated in 619 ms (155.2 tok/s), drafts accepted 51 of 93, 1 checkpoints
+candidate [96, 96, 96] ['9f31262e243624dd5bb3d441fa3d9c0ec61c6315d5b0d36318603679bfd7352e', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', '8a407654cba563b1d83ae612fd3942027b2bcaf500cd486f5973f54398918c6e']
+GREEDY IDENTICAL: three prompt sizes

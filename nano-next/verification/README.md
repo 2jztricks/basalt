@@ -2,6 +2,12 @@
 
 [Starting point](../review/) · [Pack and conversion](../../mapped-window/#pack) · [Service configuration](../combined/two-card.json) · [Checksums](../SHA256SUMS)
 
+**[Review the two changes](https://github.com/2jztricks/basalt/pull/3) · [Get the complete source](https://github.com/2jztricks/basalt/tree/a320c2e44decbcbd5fe64b5e47db36857bf3fa75) · [Download the full patch](https://raw.githubusercontent.com/2jztricks/basalt/evidence/two-card/nano-next/verification/proposal.diff.gz) · [Best card for the proposal](proposal-run3.png)**
+
+The proposed integration on 7b156b7cd reached a conversation median of 257.0 tokens/s and a peak of 263.8 across three runs. Compared with the previous three-card integration series, median conversation rose 4.1%, JSON 21.6% and prose 3.8%. Both the engine changes and the newer upstream base differ across those series. They do not measure the isolated effect of a kernel. The best individual result across the separate experiments was 277.6. None reproduced the historical peak.
+
+The three full patches also [apply cleanly on af3b3e117](newer.txt). Each applied tree matched an independent Git merge. The intervening upstream commit changes Qwen. No benchmark here is attributed to that later revision.
+
 ## What reproduced
 
 The [archived console series](../../page/tuned-two-cards.json) reached [288.8 tokens/s](../../cards/tuned-two-cards.png) once in five runs. The median was 271.7. That was a different build based on Nano.3. We also ran the original executable again with two fixed seeds. Conversation reached 255.7 and 286.0. No row below uses the old card as a result for a new build.
@@ -42,6 +48,8 @@ Each cell is the median across all cards in that series. The last column links t
 | [Previous integration](../review/complete/results.json) | 3 | 246.9 | 845.6 | 240.0 | 7,379.2 | [268.0](../review/complete/run2.png) |
 | [64 outputs, ae2fe9f9eb](results.json) | 5 | 261.0 | 1,061.4 | 244.5 | 7,366.0 | [277.6](run4.png) |
 | [64 outputs on updated main, 8ec86701f9](main-results.json) | 5 | 252.8 | 1,066.2 | 247.2 | 7,366.8 | [264.3](main-run3.png) |
+| [32-output gather, dc3265fa1a](gather-results.json) | 5 | 261.4 | 1,045.8 | 251.8 | 7,373.0 | [273.0](gather-run2.png) |
+| [Two changes on updated main, a320c2e44d](proposal-results.json) | 3 | 257.0 | 1,028.0 | 249.0 | 7,373.0 | [263.8](proposal-run3.png) |
 
 ### Why one card is faster
 
@@ -83,6 +91,7 @@ In the [warm microbench](gather-parity.txt), two rows took 4.480 µs versus 5.56
 - [All 2,100 greedy output IDs](id-full32.txt) matched the previous integration on three fixtures, 700 each, with frozen placement. [Two-slot testing](dual31.txt) matched all eight interleavings against solo with speculation off and frozen placement.
 - With a 1M limit, speculation set to four and no explicit profile, [all eight interleavings differed from solo](dual32.txt). The separate [adaptive prompt comparison](auto-eos32.txt) matched only one of three outputs between builds. The first two inputs were 523 and 1,691 tokens. The matching input was 4,107 tokens. The cap was 96 generated tokens. These results rule out a blanket claim of identical output. No comparison to an unquantized reference was run.
 - [Repeated slot comparison](latest-seats33.txt) used the same two prompts alone and in both orders, 160 tokens each. The prior build (fullmain31), 64-output trial (review64) and its updated integration (latest64) each differed from their own solo sequence on 8/8 batch calls. Between fullmain31 and review64, 0/10 output hashes matched including the two solo prompts. Between review64 and latest64, 8/10 matched. No numerical equivalence claim is made for dynamic placement.
+- [Frozen 1M-limit replay](fixed-prompt.txt) used the same three actual input sizes (523, 1,691 and 4,107) and a 96-token cap. A 2,600-slot request exceeded the primary memory budget at this limit, so all four builds used 841 primary slots and 4,292 helper slots, the same profile, INT8 KV and spec 4. All three generated sequences matched across the baseline (reference), 32-output gather (gather), 64-output trial on updated main (current) and initial 64-output trial (candidate). This check does not cover a full million-token prompt or establish why dynamic runs differed.
 
 ## Reproduce
 
