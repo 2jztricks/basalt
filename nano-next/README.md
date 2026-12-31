@@ -1,6 +1,8 @@
 # Mistral 5 Nano on two GPUs
 
-**[Live projection balancing, GPU order selection and ready-to-apply patches](dynamic/)**
+**[Final projection controller, both GPU orders and full console series](live/)**
+
+**[Earlier live projection balancing, GPU order selection and ready-to-apply patches](dynamic/)**
 
 **[Previous startup calibration and both GPU orders](calibration/)**
 

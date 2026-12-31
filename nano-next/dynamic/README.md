@@ -59,3 +59,31 @@ BreadChonk v4 MXFP4 MTP, seed 897, 65,536 context limit, two slots, INT8 KV, fro
 [Kernel parity](parity-pr.txt) passed. The [forward](id-pr-forward.txt) and [reverse](id-pr-reverse.txt) checks against the parent each matched 2,100 greedy IDs across three requests at 700 tokens each. The [build checks](checks.txt) include stack, PDL, target images and separate nvcc timings in an emulated build environment. The ranking tool's five unit tests use the published benchmark records. The estimated time for 1,000 conversation and 1,000 prose tokens is 11.99 s with the 5080 first and 16.82 s in reverse under these frozen conditions.
 
 The end-to-end change includes startup calibration and the live controller. It does not isolate a speed gain from live adjustment. [Previous startup-only tests](../calibration/) on this pair were close. An [earlier fixed-cut test](../context-check/) found divergent greedy sequences when placement was free to change. Results with frozen placement do not guarantee identical outputs for every workload or device.
+
+## Full integration
+
+These are [five native console runs](cards.json) with the 5080 first, compared with two earlier series. [Run 1](run1.png) · [Run 2](run2.png) · [Run 3](run3.png) · [Run 4](run4.png) · [Run 5](run5.png). Each cell uses the median of the displayed rates except the peak column. Stock and startup-only series have three samples each. Each series starts a fresh service. [Configuration](../combined/two-card.json) sets a dynamic 1,048,576-token limit, INT8 KV, speculation four, dynamic vision and two slots. These are short generation tests and 16K prefill. The first run includes cold costs. The native console samples conversation and prose at temperature 0.6.
+
+| Console series | Conversation | JSON | Prose | Prefill | Peak conversation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock | 214.1 | 774.5 | 198.8 | 7314.5 | 223.9 |
+| Startup only | 258.5 | 1009.4 | 249.8 | 7401.7 | 273.6 |
+| Live balancing | 261.6 | 1016.0 | 248.9 | 7400.2 | 268.4 |
+
+The controller changed assignments on the fly in the [four-round replay](live.plan). At width four the peer went from 4,096 to 2,560 routed projection rows. At width three it kept 4,096. [Native console log](cards.plan). Two additional [forward](flex03-fx-id-forward.txt) and [reverse](flex03-fx-id-reverse.txt) frozen comparisons against the startup-only integration matched all 4,200 IDs. [Binaries](binaries.txt) list the parent, standalone candidate, startup-only integration, full integration and time-based draft trial in that order.
+
+## Four-round controls
+
+Use [summarize.py](summarize.py) to regenerate both tables. [Records](fixed.json) use the Basalt console generation bodies via the local API, fixed seeds 897 to 900 in order, and one fresh service start per series. The same seed goes to conversation, JSON and prose in each round. Report total generated tokens divided by total decode time. Window columns refer only to conversation. Hashes cover the reasoning and response strings. Different text at nonzero temperature does not establish a quality change.
+
+| Replay | Conversation | JSON | Prose | Tokens/window | ms/window | Matching texts |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| startup | 265.1 | 1026.7 | 252.9 | 2.025 | 7.638 | 12/12 |
+| live | 265.1 | 1028.6 | 252.2 | 2.025 | 7.640 | 12/12 |
+| timing | 266.3 | 1016.7 | 248.7 | 1.993 | 7.484 | 2/12 |
+| 1192 | 265.0 | 849.4 | 248.6 | 2.015 | 7.605 | 1/12 |
+| 994 | 264.1 | 845.4 | 248.7 | 2.025 | 7.670 | 3/12 |
+
+The startup row uses 41d739b8a, live uses c595b3dfb. The [timing experiment](timing-only.diff.gz) on top of c595b3dfb removes the integrated fixed marginal costs and returns to measured draft costs. [Timing log](timing.plan). The other two rows only change the peer reserve in MiB on the live build. [1,192 log](1192.plan) · [994 log](994.plan). Both also turn off the extended lookup window described above. These alternatives are separate trials. The shipping decision is left to the reader.
+
+The [older five cards](../../page/tuned-two-cards.json) reached 288.8 peak and 271.7 median. Their saved data lacks window traces. The separate archived two-seed replay in fixed.json reached 286.0 at seed 898, 1,200 tokens over 570 windows in 4,195.5 ms. The startup build produced 1,040 over 517 in 3,860.7 ms at the same seed. The two texts differ. The rate gap reflects both tokens per window and window time. This does not isolate a causal change in either sampler or GPU execution.

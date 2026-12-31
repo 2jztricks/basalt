@@ -1,0 +1,23 @@
+ref: 2100 tokens, 3 requests
+new: 2100 tokens, 3 requests
+GREEDY IDENTICAL
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: peer plan rows=1 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=3584 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: peer window rows=3 ms=11.766/13.019/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=15.605/15.324/0.000 plain=4608 routed=3584 dense=1
+basalt mistral5: peer window rows=2 ms=6.913/7.376/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=7.634/7.463/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: peer plan rows=1 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4096 routed=4096 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: peer window rows=3 ms=11.680/12.900/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=15.388/15.193/0.000 plain=4096 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=6.852/7.291/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=7.665/7.425/0.000 plain=4608 routed=4096 dense=1
