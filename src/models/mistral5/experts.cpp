@@ -267,18 +267,28 @@ struct TierExperts::Impl {
         const auto& res = tier->residency_table();
         const auto& ram = tier->ram_table();
         const bool check_ram = !tier->visit_reads();
-        const bool incremental = window && tables && same_backing() &&
+        const auto& peers = tier->peers();
+        const bool delta = window && tables && !pd && peers.size() == 1 && check_ram &&
+                           seen_peer.size() == 1 && peers[0]->residency().size() == tab_n() &&
+                           seen_peer[0].size() == tab_n() && !copies.active() && !tier->keeping_for_prompt() &&
+                           !tier->spill().experts;
+        const bool incremental = window && tables && same_backing(delta) &&
                                  res.size() == tab_n() && seen_res.size() == res.size() &&
                                  (!check_ram || (ram.size() == tab_n() && seen_ram.size() == ram.size()));
-        if (incremental && res == seen_res && (!check_ram || ram == seen_ram)) return true;
+        if (incremental && res == seen_res && (!check_ram || ram == seen_ram) &&
+            (!delta || peers[0]->residency() == seen_peer[0])) return true;
         bool changed = !tables;
         size_t next_on_card = residency.begin_refresh(incremental);
         tables = false;   // a failed rebuild or upload must force a full write on retry
         for (int l = 0; l < n_layers; ++l) {
             const size_t base = (size_t) l * n_expert;
             for (int e = 0; e < n_expert; ++e) {
-                if (incremental && res[base + e] == seen_res[base + e] &&
-                    (!check_ram || ram[base + e] == seen_ram[base + e])) continue;
+                if (incremental && delta) {
+                    const SlotChanges changes{res, seen_res, ram, seen_ram, peers[0]->residency(), seen_peer[0]};
+                    e = (int) (changes.next(base + e, base + n_expert) - base);
+                    if (e == n_expert) break;
+                } else if (incremental && res[base + e] == seen_res[base + e] &&
+                           (!check_ram || ram[base + e] == seen_ram[base + e])) continue;
                 const core::ExpertTier::Source s = tier->locate(l, e);
                 unsigned long long t = 0;
                 const uint8_t* hb = nullptr;
@@ -321,6 +331,7 @@ struct TierExperts::Impl {
         if (incremental) {
             seen_res = res;
             if (check_ram) seen_ram = ram;
+            if (delta) seen_peer[0] = peers[0]->residency();
         } else {
             remember();
         }
@@ -359,11 +370,13 @@ struct TierExperts::Impl {
     // Between windows, when VMM backing, decode copies and peer cards have stayed put, only changed primary/RAM
     // slot indices need a new lookup. Lending, reclaiming or resizing slots bumps backing_epoch() so those paths
     // force a full rebuild.
-    bool same_backing() const {
+    bool same_backing(bool compare_peer_slots = false) const {
         if (tier->tier_failed() != seen_failed || copies.epoch() != seen_copies_epoch ||
             tier->backing_epoch() != seen_epoch)
             return false;
         const auto& ps = tier->peers();
+        // A single mapped peer can move within this backing. The caller compares all three maps.
+        if (compare_peer_slots) return true;
         if (!ps.empty() && !tier->visit_reads() && tier->ram_table() != seen_ram) return false;
         if (ps.size() != seen_peer.size()) return false;
         for (size_t i = 0; i < ps.size(); ++i)
