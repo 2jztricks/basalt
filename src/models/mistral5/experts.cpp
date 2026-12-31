@@ -670,7 +670,8 @@ bool TierExperts::merge(int l, int rows, float* out, cudaStream_t stream, const 
     Impl& p = *impl_;
     const bool fused = !p.direct_on && !p.tier->peers().empty() && p.k == 10 && p.width == 768 && rows <= 4;
     if (fused)
-        latent_merge_mapped(out, p.out_dev, choices(l, rows), tab(l), p.bell_dev, p.seq, weights, rows, norm, eps, latent, stream);
+        latent_merge_mapped(out, p.out_dev, choices(l, rows), tab(l), p.bell_dev, p.seq, weights, rows, norm, eps, latent,
+                            stream, warm, warm_bytes == (size_t) 768 * 3072 * 2 ? warm_bytes : 0);
     else if (l >= p.learn_layers || !p.residency.all_on_card || !p.tier->peers().empty())
         moe_merge(choices(l, rows), rows, p.k, tab(l), p.out_dev, out, p.width, p.bell_dev, p.seq, stream, warm, warm_bytes,
                   p.direct_on && l < p.pd->layers() ? p.pd->link(l) : PeerLink{});

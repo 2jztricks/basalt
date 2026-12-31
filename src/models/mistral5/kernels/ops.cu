@@ -181,7 +181,16 @@ __device__ __forceinline__ void combine_mapped(int r, int t, const float* local,
 
 __global__ void __launch_bounds__(kThreads) latent_merge_mapped_kernel(
     const float* local, const float* mapped, const int32_t* ids, const unsigned long long* tab,
-    MoeBell* bell, const uint32_t* seq, const float* weights, const float* norm, float eps, float* out) {
+    MoeBell* bell, const uint32_t* seq, const float* weights, const float* norm, float eps, float* out,
+    int rows, const char* warm, size_t bytes) {
+    if (blockIdx.x >= rows) {
+        const int t = threadIdx.x;
+        const int e = t < rows * 10 ? ids[t] : -1;
+        if (!__syncthreads_or(e >= 0 && !tab[e])) return;
+        for (size_t line = (blockIdx.x - rows) * kThreads + t; line < bytes / 128; line += 64 * kThreads)
+            asm volatile("prefetch.global.L2 [%0];" :: "l"(warm + line * 128));
+        return;
+    }
     combine_mapped(blockIdx.x, threadIdx.x, local, mapped, ids, tab, bell, seq, weights, norm, eps, out);
 }
 
@@ -547,10 +556,10 @@ void relu2(const float* x, float* y, int64_t n, float cap, void* stream) {
 
 void latent_merge_mapped(const float* local, const float* mapped, const int32_t* ids, const unsigned long long* tab,
                          MoeBell* bell, const uint32_t* seq, const float* weights, int rows, const float* norm,
-                         float eps, float* out, void* stream) {
+                         float eps, float* out, void* stream, const void* warm, size_t bytes) {
     if (rows <= 0) return;
-    latent_merge_mapped_kernel<<<rows, kThreads, 0, (cudaStream_t) stream>>>(
-        local, mapped, ids, tab, bell, seq, weights, norm, eps, out);
+    latent_merge_mapped_kernel<<<rows + (warm && bytes ? 64 : 0), kThreads, 0, (cudaStream_t) stream>>>(
+        local, mapped, ids, tab, bell, seq, weights, norm, eps, out, rows, static_cast<const char*>(warm), bytes);
     check("latent_merge_mapped");
 }
 
