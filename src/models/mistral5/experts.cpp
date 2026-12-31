@@ -36,6 +36,7 @@ constexpr int kRefillCopies = 32;
 }  // namespace
 struct TierExperts::Impl {
     core::ExpertTier* tier = nullptr;
+    bool burst_admission = false;
     int n_layers = 0, n_expert = 0, k = 0, width = 0, learn_layers = 0;
     int sm_count = 0, mtp_on_card = 0;
     int rows_cap = 0, pairs = 0;         // a window's rows and (row, slot) pairs at most: the model's batch rows
@@ -415,6 +416,22 @@ struct TierExperts::Impl {
                 if (!tier->lookup(l, uniq.data(), nu, lk, e)) return false;
                 if (DecodePlan::has(log_copies, l))
                     for (int i = 0; i < nu; ++i) copy_hits += lk.dev[i] == nullptr;
+                // A burst of CPU jobs can stall the next round. Prefer these for promotion, but do not
+                // displace a useful copy for a one-off speculative miss in a lightly loaded layer.
+                if (burst_admission && !refill && log_rows <= 4 && !copies.held(l)) {
+                    const auto on_cpu = [&](int i) { return !lk.dev[i] && !lk.peer[i] && lk.host[i] && !lk.dropped[i]; };
+                    int jobs = 0;
+                    for (int i = 0; i < nu; ++i) jobs += on_cpu(i);
+                    for (int i = 0; i < nu; ++i) {
+                        if (!on_cpu(i)) continue;
+                        if (jobs >= 4) lk.again[i] = true;
+                        if (jobs <= 2 && lk.again[i]) {
+                            bool kept = false;
+                            for (int j = 0; j < n && !kept; ++j) kept = row_kept[j / k] && ids[j] == uniq[i];
+                            lk.again[i] = kept;
+                        }
+                    }
+                }
                 if (!copies.held(l)) tier->promote(l, lk);
                 tier->stamp_rows(l, ids, log_rows, k, row_kept.data(), uniq.data(), nu, before.data());
                 return true;
@@ -440,6 +457,8 @@ std::unique_ptr<TierExperts> TierExperts::make(const Mistral5Model& m, core::Exp
     std::unique_ptr<TierExperts> out(new TierExperts());
     Impl& p = *out->impl_;
     p.tier = &tier;
+    p.burst_admission = tier.peers().size() == 1 && !tier.frozen() && m.slots() == 2 &&
+                        g.n_moe == 28 && g.n_used == 10 && g.n_expert == 512;
     p.n_layers = n_layers;
     p.n_expert = g.n_expert;
     p.k = g.n_used;
