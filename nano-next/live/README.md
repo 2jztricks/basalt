@@ -2,7 +2,7 @@
 
 [Upstream PR](https://github.com/jesdga95/basalt/pull/5652) · [Runtime design](https://github.com/2jztricks/basalt/blob/d63f47379a92eb523cee3d15156a56b4a20b7b0a/docs/architecture/mistral5-peer-projections.md) · [Previous startup-only tests](../calibration/) · [Pack and conversion](../../mapped-window/README.md#pack)
 
-Start with one of these two patches. The complete integration includes the first patch.
+**Historical measurements.** For the complete implementation see the [current PR results](../one-pr/). The patches here reproduce earlier versions only. The current PR already contains the engine changes.
 
 | Scope | Patch | Tested base | Measured source |
 | --- | --- | --- | --- |

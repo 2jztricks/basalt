@@ -1,0 +1,7 @@
+candidate: engine ended before DONE
+candidate basalt mistral5: peer GPU 1: 4292 experts
+candidate basalt mistral5: peer projections active for calibrated decode widths
+candidate basalt mistral5: peer read rows=522 layers=28 peer_slots=172 main_uploads=2414 peer_uploads=2401 unchosen=4934 peer_pairs=89539 pairs=146160
+candidate basalt serve: error: no progress for 19 s during a request (decode window at position 522) - stopping the engine so the server starts it again (--stall-seconds)
+candidate basalt serve: error: stall report (engine 0.12.0): stage "decode window at position 522" for 18 s; 0 layers served since the last finished step (0 = stopped, more = slow)
+FAIL

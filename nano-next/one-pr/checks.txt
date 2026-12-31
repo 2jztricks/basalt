@@ -1,0 +1,23 @@
+a5f227f mistral5: capture peer projection launches before running them together
+stderr logging: ok
+PASS check_stderr_logging.sh
+PASS check_cu_includes.sh
+platform boundary: ok
+PASS check_platform_boundary.sh
+PASS check_file_lines.py
+PASS check_model_layering.py
+PASS check_heavy_headers.py
+batches: 11 checked, 0 name(s) to change
+PASS check_batches.py
+kernel stack frames within baseline (2348 inspected, mode: demangled)
+check_pdl_order: 3 PDL functions with loads before the wait, every one audited
+peer projection plan passed
+architecture check OK
+peer projection plan passed
+PASS mistral5_peer_plan_test
+PASS mistral5_residency_test
+[program_header] 7 passed
+PASS program_header_tests
+[spec] 4 passed
+PASS spec_tests
+97 CUDA objects, 61.8 MB of device code

@@ -1,0 +1,7 @@
+candidate basalt mistral5: peer GPU 1: 4292 experts
+candidate basalt mistral5: peer projections active for calibrated decode widths
+candidate basalt mistral5: peer read rows=522 layers=28 peer_slots=172 main_uploads=2415 peer_uploads=2400 unchosen=4937 peer_pairs=89804 pairs=146160
+candidate basalt serve: prompt 523 tokens = 0 reused + 523 read in 4064 ms (128.7 tok/s), net read in 4064 ms (128.7 tok/s), 16 generated in 461 ms (34.7 tok/s), drafts accepted 11 of 16, 1 checkpoints
+candidate basalt mistral5: TIER final: host wait for peer GPU 1 stream: 1.1 ms
+PASS
+candidate [16] ['2acb6e1aac6f1ace30925b75a76fafe6415cb3a43774c1648eb0d7c8d643fc48']

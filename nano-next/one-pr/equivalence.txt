@@ -1,0 +1,10 @@
+Base eda2743a19e2c23dd099f1cde03c21f45be0235c
+Head 323375bb97392215e7b6bf75297c3811c58a11e2
+Reconstructed tree 8d5fd51059def5e5775d743a798e84dcd4fec48b
+Only differing file (additional documentation)
+docs/architecture/mistral5-peer-projections.md
+
+Final head a5f227fa9c03695126cc118eb9202e5ef03827fd adds the following cold-start guard
+ src/models/mistral5/session_forward.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+Final source tree 9ce297fdba3fb1b07a7480fb838f433a24f81124

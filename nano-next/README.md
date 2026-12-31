@@ -1,19 +1,18 @@
 # Mistral 5 Nano on two GPUs
 
-**[Final projection controller, both GPU orders and full console series](live/)**
+**[Complete implementation in upstream PR #5652](https://github.com/jesdga95/basalt/pull/5652)** · [Current measurements, original cards and build steps](one-pr/) · [Checksums](SHA256SUMS)
 
-**[Earlier live projection balancing, GPU order selection and ready-to-apply patches](dynamic/)**
+Build the PR once. Its implementation includes projection balancing, expert and CPU work, draft verification, prompt reads and prefetch. The earlier patches below are historical records. Applying them to the PR would duplicate changes.
 
-**[Previous startup calibration and both GPU orders](calibration/)**
+## Previous measurements
 
-**[Verification changes, 288.8 peak analysis and patches](verification/)**
-
-[Previous integration, before and after the other four commits](review)
-
-[Additional 1M-limit check](context-check/) compares automatic and frozen placement. Some automatic runs differ from upstream.
-
-
-[Combined build, model, config, cards and patch](combined) · [Projections alone](projections) · [Checksums](SHA256SUMS)
+- [Projection-only PR and earlier console comparison](live/)
+- [Runtime balancing and device-order experiments](dynamic/)
+- [Startup calibration](calibration/)
+- [Verification changes and analysis of the earlier 288.8 peak](verification/)
+- [Earlier integration](review/)
+- [Context capacity check](context-check/)
+- [Earlier combined build and test config](combined/) · [Projections alone](projections/)
 
 ## Isolated router and CPU measurements
 

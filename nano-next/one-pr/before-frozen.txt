@@ -1,0 +1,10 @@
+reference basalt mistral5: peer GPU 1: 4292 experts
+reference basalt serve: prompt 523 tokens = 0 reused + 523 read in 5073 ms (103.1 tok/s), net read in 5073 ms (103.1 tok/s), 96 generated in 2635 ms (36.4 tok/s), drafts accepted 53 of 74, 1 checkpoints
+reference basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 1592 ms (1062.2 tok/s), net read in 1592 ms (1062.2 tok/s), 96 generated in 634 ms (151.5 tok/s), drafts accepted 52 of 65, 1 checkpoints
+reference basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 1607 ms (2556.0 tok/s), net read in 1607 ms (2556.1 tok/s), 96 generated in 659 ms (145.7 tok/s), drafts accepted 49 of 67, 1 checkpoints
+reference basalt mistral5: TIER final: host wait for peer GPU 1 stream: 20.5 ms
+candidate basalt mistral5: peer GPU 1: 4292 experts
+candidate basalt mistral5: peer projections active for calibrated decode widths
+candidate basalt mistral5: peer read rows=522 layers=28 peer_slots=171 main_uploads=2735 peer_uploads=2721 unchosen=5129 peer_pairs=97536 pairs=146160
+candidate basalt serve: error: no progress for 60 s during a request (decode window at position 522) - stopping the engine so the server starts it again (--stall-seconds)
+candidate basalt serve: error: stall report (engine 0.12.0): stage "decode window at position 522" for 60 s; 0 layers served since the last finished step (0 = stopped, more = slow)

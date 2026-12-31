@@ -1,0 +1,20 @@
+reference basalt mistral5: peer GPU 1: 4292 experts
+reference basalt serve: prompt 523 tokens = 0 reused + 523 read in 5088 ms (102.8 tok/s), net read in 5088 ms (102.8 tok/s), 89 generated in 2429 ms (36.6 tok/s), drafts accepted 48 of 95, 1 checkpoints
+reference basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 1595 ms (1060.2 tok/s), net read in 1595 ms (1060.2 tok/s), 96 generated in 376 ms (255.6 tok/s), drafts accepted 53 of 94, 1 checkpoints
+reference basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 1646 ms (2495.8 tok/s), net read in 1646 ms (2495.8 tok/s), 94 generated in 379 ms (248.0 tok/s), drafts accepted 52 of 92, 1 checkpoints
+reference basalt mistral5: TIER final: host wait for peer GPU 1 stream: 179.6 ms
+reference [89, 96, 94] ['6cfcef354f5d3da3cf53210624b3d9329454547d689494fae75f2f48cb30c111', '2b9e72dd27219a435b0f154f2fdcf2128566851ad9a5966027259837dc0ab3f4', 'f27db0f1da4f25c0f4689dd564264a0341e06230f2a90a9232dc795a741ffd82']
+candidate basalt mistral5: peer GPU 1: 4292 experts
+candidate basalt mistral5: peer projections active for calibrated decode widths
+candidate basalt mistral5: peer read rows=522 layers=28 peer_slots=172 main_uploads=2415 peer_uploads=2400 unchosen=4937 peer_pairs=89804 pairs=146160
+candidate basalt serve: prompt 523 tokens = 0 reused + 523 read in 690 ms (758.0 tok/s), net read in 690 ms (758.0 tok/s), 85 generated in 325 ms (261.3 tok/s), drafts accepted 54 of 83, 1 checkpoints
+candidate basalt mistral5: peer read rows=1690 layers=28 peer_slots=172 main_uploads=2722 peer_uploads=2708 unchosen=3941 peer_pairs=285185 pairs=473200
+candidate basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 671 ms (2521.5 tok/s), net read in 671 ms (2521.6 tok/s), 96 generated in 305 ms (314.3 tok/s), drafts accepted 57 of 95, 1 checkpoints
+candidate basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=94 main_uploads=3193 peer_uploads=3181 unchosen=2838 reused=0 peer_pairs=514297 pairs=1149680 batches=182 GB0=21 G
+candidate basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 931 ms (4409.1 tok/s), net read in 931 ms (4409.2 tok/s), 94 generated in 323 ms (290.9 tok/s), drafts accepted 52 of 97, 1 checkpoints
+candidate basalt mistral5: TIER final: host wait for peer GPU 1 stream: 136.0 ms
+candidate [85, 96, 94] ['9ceff6b4ca31753d63067084c10cafff17b2c29b615119aa33fcd451ae0367a6', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', 'f27db0f1da4f25c0f4689dd564264a0341e06230f2a90a9232dc795a741ffd82']
+prompt 523 identical False first differing position (zero based) 35
+prompt 1691 identical False first differing position (zero based) 11
+prompt 4107 identical True first differing position (zero based) None
+GREEDY DIFFERS: see above
