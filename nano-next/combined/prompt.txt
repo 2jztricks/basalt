@@ -1,0 +1,8 @@
+reference basalt serve: prompt 523 tokens = 0 reused + 523 read in 3756 ms (139.3 tok/s), net read in 3756 ms (139.3 tok/s), 96 generated in 762 ms (126.0 tok/s), drafts accepted 49 of 86, 1 checkpoints
+reference basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 14117 ms (290.9 tok/s), net read in 14117 ms (290.9 tok/s), 96 generated in 470 ms (204.5 tok/s), drafts accepted 55 of 72, 1 checkpoints
+reference ['3086a697cc7e05a5b2b1b793188d4159dc93f2e563328714e271a980d8d7833e', 'f25579faba4e5cee604096aa782dc83a59fcb19bc2a09edd050c613582571147']
+candidate basalt mistral5: peer projections active for one to four decode rows
+candidate basalt serve: prompt 523 tokens = 0 reused + 523 read in 1405 ms (372.2 tok/s), net read in 1405 ms (372.2 tok/s), 96 generated in 469 ms (204.8 tok/s), drafts accepted 52 of 102, 1 checkpoints
+candidate basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 11332 ms (362.4 tok/s), net read in 11332 ms (362.4 tok/s), 96 generated in 369 ms (260.1 tok/s), drafts accepted 61 of 87, 1 checkpoints
+candidate ['3086a697cc7e05a5b2b1b793188d4159dc93f2e563328714e271a980d8d7833e', 'f25579faba4e5cee604096aa782dc83a59fcb19bc2a09edd050c613582571147']
+GREEDY IDENTICAL: both prompt sizes

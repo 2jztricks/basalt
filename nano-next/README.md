@@ -1,4 +1,8 @@
-# Two-card Nano on the current upstream code
+# Mistral 5 Nano on two GPUs
+
+[Combined build, model, config, cards and patch](combined) · [Checksums](SHA256SUMS)
+
+## Isolated router and CPU measurements
 
 These are separate, ordered A B B A comparisons. Each invocation starts a new process.
 The tables use the mean of the two runs for each arm. The two comparisons have different baselines.

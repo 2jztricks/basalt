@@ -1,0 +1,116 @@
+[
+  {
+    "run": 1,
+    "result": {
+      "model": "BreadChonk-Nano-95B-A7B-v4 MXFP4",
+      "gpu": "RTX 5080",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 \u00b7 484581ba80",
+      "rows": {
+        "conv": {
+          "tps": 181.9,
+          "n": 1200,
+          "acc": 60.2589641434263,
+          "len": 2.0168067226890756,
+          "est": false
+        },
+        "struct": {
+          "tps": 715.4,
+          "n": 7414,
+          "acc": 97.32792389479575,
+          "len": 16.22319474835886,
+          "est": false
+        },
+        "prose": {
+          "tps": 190.9,
+          "n": 1138,
+          "acc": 56.511350059737154,
+          "len": 1.7112781954887217,
+          "est": false
+        },
+        "prefill": {
+          "tps": 3182.2,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798723023570
+    }
+  },
+  {
+    "run": 2,
+    "result": {
+      "model": "BreadChonk-Nano-95B-A7B-v4 MXFP4",
+      "gpu": "RTX 5080",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 \u00b7 484581ba80",
+      "rows": {
+        "conv": {
+          "tps": 180.8,
+          "n": 1200,
+          "acc": 62.717770034843205,
+          "len": 1.8181818181818181,
+          "est": false
+        },
+        "struct": {
+          "tps": 720.3,
+          "n": 6740,
+          "acc": 97.30680948737567,
+          "len": 17.69028871391076,
+          "est": false
+        },
+        "prose": {
+          "tps": 186.9,
+          "n": 913,
+          "acc": 58.08383233532934,
+          "len": 1.739047619047619,
+          "est": false
+        },
+        "prefill": {
+          "tps": 7393.2,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798723048779
+    }
+  },
+  {
+    "run": 3,
+    "result": {
+      "model": "BreadChonk-Nano-95B-A7B-v4 MXFP4",
+      "gpu": "RTX 5080",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 \u00b7 484581ba80",
+      "rows": {
+        "conv": {
+          "tps": 180.3,
+          "n": 1122,
+          "acc": 67.85714285714286,
+          "len": 1.786624203821656,
+          "est": false
+        },
+        "struct": {
+          "tps": 713.7,
+          "n": 6740,
+          "acc": 97.16995563714242,
+          "len": 17.371134020618555,
+          "est": false
+        },
+        "prose": {
+          "tps": 195.4,
+          "n": 981,
+          "acc": 63.7593984962406,
+          "len": 1.7612208258527828,
+          "est": false
+        },
+        "prefill": {
+          "tps": 7395.9,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798723073725
+    }
+  }
+]
