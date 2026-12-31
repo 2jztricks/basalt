@@ -1,6 +1,8 @@
 # Mistral 5 Nano on two GPUs
 
-**[Automatic projection sharing and both GPU orders](calibration/)**
+**[Live projection balancing, GPU order selection and ready-to-apply patches](dynamic/)**
+
+**[Previous startup calibration and both GPU orders](calibration/)**
 
 **[Verification changes, 288.8 peak analysis and patches](verification/)**
 

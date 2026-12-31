@@ -1,0 +1,11 @@
+peer plan rows=1 plain=4608 routed=4096 dense=1 cap=4608
+peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+peer plan rows=3 plain=4608 routed=4096 dense=1 cap=4608
+peer plan rows=4 plain=4608 routed=4096 dense=1 cap=4608
+peer window rows=2 ms=10.637/10.012/0.000 plain=4608 routed=4096 dense=1
+peer window rows=3 ms=16.625/16.205/0.000 plain=4608 routed=4096 dense=1
+peer window rows=2 ms=11.743/12.047/11.860 plain=4608 routed=4096 dense=1
+peer window rows=1 ms=6.089/6.583/0.000 plain=4608 routed=4096 dense=1
+peer window rows=4 ms=19.128/19.249/0.000 plain=4608 routed=4096 dense=1
+peer window rows=2 ms=6.868/6.976/11.860 plain=4608 routed=4096 dense=1
+peer window rows=2 ms=7.490/7.745/11.860 plain=4608 routed=4096 dense=1
