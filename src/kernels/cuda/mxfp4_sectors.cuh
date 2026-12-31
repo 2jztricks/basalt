@@ -14,7 +14,7 @@ __device__ __forceinline__ float sector_scale(uint8_t e) {
     // The resident path has already checked the [48,170] E8M0 range.
     return __uint_as_float((static_cast<unsigned>(e) - 1u) << 23);
 }
-template <int N, bool Paired>
+template <int N, bool Paired, bool Gather>
 __device__ __forceinline__ void sector_dot(const unsigned char* __restrict__ tile, const block_q8_1* __restrict__ hq,
                                            const int* __restrict__ dst, float* __restrict__ out,
                                            float* __restrict__ partial) {
@@ -68,16 +68,27 @@ __device__ __forceinline__ void sector_dot(const unsigned char* __restrict__ til
     }
     __syncthreads();
     const int warp = t >> 5, lane = t & 31;
+    __shared__ float gathered[N * 32];
 #pragma unroll
     for (int n = 0; n < N; n++) {
 #pragma unroll
         for (int a = 0; a < 2; a++) {
             float v = warp_sum(partial[n * 1024 + a * 512 + (warp << 5) + (lane ^ (warp << 1))]);
-            if (!lane) out[dst[n] * 768 + blockIdx.x * 32 + warp + 16 * a] = v;
+            if (!lane) {
+                if constexpr (Gather)
+                    gathered[n * 32 + warp + 16 * a] = v;
+                else
+                    out[dst[n] * 768 + blockIdx.x * 32 + warp + 16 * a] = v;
+            }
         }
     }
+    if constexpr (Gather) {
+        // One contiguous warp store per destination row on the mapped return path.
+        __syncthreads();
+        if (warp < N) out[dst[warp] * 768 + blockIdx.x * 32 + lane] = gathered[warp * 32 + lane];
+    }
 }
-template <bool Paired>
+template <bool Paired, bool Gather = false>
 __global__ void __launch_bounds__(512, 2)
     sector_down(const unsigned long long* __restrict__ grp_ptr, const int* __restrict__ start, const int* __restrict__ ng,
                 const int* __restrict__ ent, const block_q8_1* __restrict__ hq, NativeExpertLayout L,
@@ -98,11 +109,11 @@ __global__ void __launch_bounds__(512, 2)
             mxfp4_cp_async_wait<0>();
             __syncthreads();
             if (end - e == 1)
-                sector_dot<1, Paired>(tile, xs, ent + e, out, partial);
+                sector_dot<1, Paired, Gather>(tile, xs, ent + e, out, partial);
             else if (end - e == 2)
-                sector_dot<2, Paired>(tile, xs, ent + e, out, partial);
+                sector_dot<2, Paired, Gather>(tile, xs, ent + e, out, partial);
             else
-                sector_dot<3, Paired>(tile, xs, ent + e, out, partial);
+                sector_dot<3, Paired, Gather>(tile, xs, ent + e, out, partial);
         }
     }
 }
