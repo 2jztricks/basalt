@@ -1,0 +1,8 @@
+stderr logging: ok
+PASS check_stderr_logging.sh
+PASS check_cu_includes.sh
+platform boundary: ok
+PASS check_platform_boundary.sh
+PASS check_file_lines.py
+PASS check_model_layering.py
+PASS check_heavy_headers.py

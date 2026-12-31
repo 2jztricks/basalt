@@ -1,0 +1,88 @@
+step write vs FP64: max abs 4.503e-07 relative 1.252e-03
+step read 0 vs FP64: max abs 5.150e-07 relative 2.554e-04
+step read 1 vs FP64: max abs 7.548e-07 relative 5.118e-04
+bench stream_step write + 2 reads + q8_1, 4 rows: 4.08 us 129.8 GB/s
+bench relu2_q8_1 4096 values (the shared expert's window row): 1.5 us
+latent_combine vs FP64: max abs 6.186e-07 relative 2.572e-04
+bench latent_combine T1 1.640 us 22.5 effective GB/s
+bench latent_combine T4 1.642 us 84.3 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.272e-04
+bench mapped T1 4.268 -> 4.091 us 9.0 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.272e-04
+bench mapped T2 4.777 -> 4.196 us 16.9 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.572e-04
+bench mapped T3 5.918 -> 5.040 us 20.7 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.572e-04
+bench mapped T4 5.890 -> 5.003 us 27.7 effective GB/s
+bench moe_merge 1 host pairs x 768: 2.87 us, 1.07 GB/s
+bench moe_merge 4 host pairs x 768: 4.18 us, 2.94 GB/s
+bench moe_merge 16 host pairs x 768: 10.12 us, 4.86 GB/s
+bench moe_merge 40 host pairs x 768: 22.49 us, 5.46 GB/s
+prompt convolution vs FP64: max abs 1.995e-07 relative 3.846e-02
+bench gdp_conv_prompt 600 rows x 16896: 38.64 us, 2099 effective GB/s
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=64: out(cos=0.999993 l2_rel=3.75e-03 max_abs=1.01e-04 rel_f1e-2=7.30e-03 rel_gt1e-3=6.75e-02[n=79715] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.44e-04 rel_f1e-2=6.30e-02 rel_gt1e-3=6.00e-01[n=193323] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=64: out(cos=0.999993 l2_rel=3.75e-03 max_abs=1.01e-04 rel_f1e-2=7.30e-03 rel_gt1e-3=6.75e-02[n=79715] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.44e-04 rel_f1e-2=6.30e-02 rel_gt1e-3=6.00e-01[n=193323] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=64: out(cos=1.000000 l2_rel=1.18e-07 max_abs=4.04e-09 rel_f1e-2=2.20e-07 rel_gt1e-3=1.69e-06[n=79715] bad=0) st(cos=1.000000 l2_rel=8.82e-08 max_abs=3.92e-08 rel_f1e-2=1.54e-06 rel_gt1e-3=1.60e-05[n=193323] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=2049: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.15e-03 max_abs=8.17e-04 rel_f1e-2=6.31e-02 rel_gt1e-3=6.05e-01[n=193034] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=2049: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.15e-03 max_abs=8.17e-04 rel_f1e-2=6.31e-02 rel_gt1e-3=6.05e-01[n=193034] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=2049: out(cos=1.000000 l2_rel=1.19e-07 max_abs=5.17e-09 rel_f1e-2=2.44e-07 rel_gt1e-3=2.10e-06[n=2514431] bad=0) st(cos=1.000000 l2_rel=8.72e-08 max_abs=2.87e-08 rel_f1e-2=1.64e-06 rel_gt1e-3=1.27e-05[n=193034] bad=0)
+gdp_scan_tc_prompt strip_inv R=2049 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2049 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt split_inv R=2049 cut=1024: bitwise_ok
+gdp_scan_tc_prompt split_delta cut=1025 vs single R=2049: out(cos=0.999998 l2_rel=2.17e-03 max_abs=1.26e-04 rel_f1e-2=9.16e-03 rel_gt1e-3=9.98e-02[n=2514484] bad=0) st(cos=0.999993 l2_rel=3.78e-03 max_abs=1.04e-03 rel_f1e-2=6.57e-02 rel_gt1e-3=6.18e-01[n=193039] bad=0)
+gdp_scan_tc_prompt split_delta cut=1025 vs FP64_CPU R=2049: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.25e-03 max_abs=8.42e-04 rel_f1e-2=6.52e-02 rel_gt1e-3=5.42e-01[n=193034] bad=0)
+gdp_scan_tc_prompt offset_inv R=2049 r0=7: bitwise_ok
+gdp_scan_tc_prompt sep_state_inv R=2049: bitwise_ok
+gdp_scan_tc_prompt null_out_inv R=2049: bitwise_ok
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=2111: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.11e-04 rel_f1e-2=9.21e-03 rel_gt1e-3=7.41e-02[n=2587463] bad=0) st(cos=0.999995 l2_rel=3.32e-03 max_abs=9.70e-04 rel_f1e-2=6.86e-02 rel_gt1e-3=4.95e-01[n=193075] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=2111: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.11e-04 rel_f1e-2=9.21e-03 rel_gt1e-3=7.41e-02[n=2587464] bad=0) st(cos=0.999995 l2_rel=3.32e-03 max_abs=9.70e-04 rel_f1e-2=6.86e-02 rel_gt1e-3=4.95e-01[n=193075] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=2111: out(cos=1.000000 l2_rel=1.19e-07 max_abs=4.06e-09 rel_f1e-2=2.80e-07 rel_gt1e-3=2.44e-06[n=2587464] bad=0) st(cos=1.000000 l2_rel=9.05e-08 max_abs=4.09e-08 rel_f1e-2=1.52e-06 rel_gt1e-3=1.17e-05[n=193075] bad=0)
+gdp_scan_tc_prompt strip_inv R=2111 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2111 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=16384: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.28e-04 rel_f1e-2=1.10e-02 rel_gt1e-3=9.69e-02[n=20094026] bad=0) st(cos=0.999994 l2_rel=3.33e-03 max_abs=9.49e-04 rel_f1e-2=7.13e-02 rel_gt1e-3=5.04e-01[n=193168] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=16384: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.28e-04 rel_f1e-2=1.10e-02 rel_gt1e-3=9.69e-02[n=20094028] bad=0) st(cos=0.999994 l2_rel=3.33e-03 max_abs=9.49e-04 rel_f1e-2=7.13e-02 rel_gt1e-3=5.04e-01[n=193168] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=16384: out(cos=1.000000 l2_rel=1.19e-07 max_abs=4.44e-09 rel_f1e-2=2.87e-07 rel_gt1e-3=2.53e-06[n=20094028] bad=0) st(cos=1.000000 l2_rel=8.64e-08 max_abs=3.64e-08 rel_f1e-2=2.15e-06 rel_gt1e-3=1.31e-05[n=193168] bad=0)
+bench gdp_scan_tc_prompt R=16384 H=24 ld=18432 (62.3 MiB strip): gram+scan=7.742 ms tc=3.416 ms (2.27x, 247.7 vs 109.3 ms/32L)
+gdp_scan_tc_prompt strip_inv R=2064 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2064 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt prefix_inv R=64_vs_128[0..63]: bitwise_ok
+gdp_scan_tc_prompt zero_decay(15,37) vs FP32_GPU R=64: out(cos=0.999993 l2_rel=3.72e-03 max_abs=9.33e-05 rel_f1e-2=7.71e-03 rel_gt1e-3=6.93e-02[n=77717] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.42e-04 rel_f1e-2=6.07e-02 rel_gt1e-3=4.72e-01[n=193264] bad=0)
+gdp_scan_tc_prompt zero_decay(15,37) vs FP64_CPU R=64: out(cos=0.999993 l2_rel=3.72e-03 max_abs=9.33e-05 rel_f1e-2=7.71e-03 rel_gt1e-3=6.93e-02[n=77717] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.42e-04 rel_f1e-2=6.07e-02 rel_gt1e-3=4.72e-01[n=193264] bad=0)
+gdp_scan_fp32_gpu  zero_decay(15,37) vs FP64_CPU R=64: out(cos=1.000000 l2_rel=1.15e-07 max_abs=4.04e-09 rel_f1e-2=2.09e-07 rel_gt1e-3=1.82e-06[n=77717] bad=0) st(cos=1.000000 l2_rel=8.81e-08 max_abs=3.77e-08 rel_f1e-2=1.54e-06 rel_gt1e-3=1.19e-05[n=193264] bad=0)
+gdp segments in one launch: each the bits of its own window
+gdp_commit vs FP64: max abs 2.90e-08, max relative 6.61e-02
+prompt scan output vs FP64: max abs 4.802e-09 relative 4.949e-03
+prompt scan state vs FP64: max abs 3.353e-08 relative 9.686e-02
+gdp_scan vs FP64: output 2.43e-07 state 9.80e-07; gdp_scan_prompt: output 2.41e-07 state 1.01e-06
+bench gdp_prep 2048 rows x 24 heads: 254 us
+bench gdp_scan 2048 rows x 24 heads: 1521 us
+bench gdp_gram 2048 rows x 24 heads: 117.9 us, 881 effective GB/s
+bench gdp_scan_prompt 2048 rows x 24 heads: 854.1 us, 182 effective GB/s
+bench gate norm + projection T1 4.096 us 1188.1 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T2 4.543 us 1071.1 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T3 4.701 us 1035.1 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T4 4.802 us 1013.3 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T16 8.855 us 549.5 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gdp_commit 1 rows: separate 56.89 us, together 20.04 us (2600 effective GB/s, warm)
+bench gdp_commit 2 rows: separate 79.31 us, together 34.26 us (1573 effective GB/s, warm)
+bench gdp_commit 3 rows: separate 100.91 us, together 49.44 us (1126 effective GB/s, warm)
+kv_store fp8: max |stored - value| 0.1250
+sdsa_attend fp8: max rel err 2.81e-03
+sdsa_attend_rows fp8: max rel err 2.81e-03, against the chunked kernel 0.00e+00
+sdsa_attend with a row table: the same bits
+sdsa cells 720 bytes apart in one range: the same bits
+bench idx_scores 2048 rows x 16384 keys: 146 us
+bench idx_topk 2048 rows x 16384 keys: 266 us
+bench sdsa_attend 2048 rows x 2048 keys x 16 heads: 3444 us
+bench sdsa_attend 1 row x 1024 keys x 16 heads: 7.6 us
+bench sdsa_attend 1 row x 2048 keys x 16 heads: 8.3 us
+bench sdsa_attend_rows 2048 rows x 2048 keys x 16 heads: 1439 us
+bench decode  1 rows x 131072 keys: idx_scores 14 us, idx_topk 15 us, sdsa_attend 9 us
+bench decode  6 rows x 131072 keys: idx_scores 28 us, idx_topk 19 us, sdsa_attend 16 us
+bench decode 16 rows x 131072 keys: idx_scores 20 us, idx_topk 34 us, sdsa_attend 29 us
+kv_store int8: max |stored - value| 0.0118
+sdsa_attend int8: max rel err 3.98e-03
+sdsa_attend_rows int8: max rel err 3.98e-03, against the chunked kernel 0.00e+00
+head screen: 23/24 picks the full head's, log prob within 5.79e-03; listed rows the bits of the head
+head screen: rows repacked in place the whole pack's bytes
+mistral5_kernels_parity: all passed

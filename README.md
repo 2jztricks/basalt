@@ -6,6 +6,7 @@ main card, RTX 5060 Ti 16 GB at 180 W as the second, both on PCIe 5.0 x8, withou
 
 | Folder | What it holds |
 | --- | --- |
+| [Mapped replies and all three patches](mapped-window/) | Reproduction guide, code revisions, two-card tests on main, and comparison with both companion patches |
 | `cards/` | Cards drawn by Basalt's own page. The file without a run number is the run with the highest conversation speed of five |
 | `page/` | The five page runs behind each card. The tuned build's values are read from its cards |
 | `rounds/` | The page's requests sent with fixed seeds 897 to 900, one line a request |
@@ -24,6 +25,8 @@ main card, RTX 5060 Ti 16 GB at 180 W as the second, both on PCIe 5.0 x8, withou
 | `tuned` | the engine on branch `two-card-nano` |
 
 ## Model packs
+
+The mapped reply tests use BreadChonk v4 throughout. The following notes describe the earlier folders.
 
 - **Page runs and seeded rounds.** [BreadChonk v4](https://huggingface.co/chleba/breadchonk-nano-95b/tree/784bd1c54195feecb2a77a936db8fa1d108db0be)
   converted to MXFP4 with its MTP drafter.
