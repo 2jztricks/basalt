@@ -660,7 +660,8 @@ bool PeerExperts::add_adapters(const kernels::NativeExpertLayout& L, bool tile, 
 }
 
 bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout& L, const float* x, const int32_t* ids,
-                                int64_t n_tok, int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input) {
+                                int64_t n_tok, int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input,
+                                const void* input_q8) {
     const bool direct = out != nullptr;
     launched_direct_ = false;
     launched_rows_ = 0;
@@ -688,7 +689,18 @@ bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout
     }
     const Meta dm(d_meta_, n_tok * k);
     const bool tile = tile_layer(L);
-    if (mapped_input && direct && meta_map_ && !tile) {
+    // The producer has published a Q8_1 row per token with the request. Stage
+    // both tables and activations in one transfer. Preserve the ordinary
+    // path for every other layout and for batches exceeding the plan buffer.
+    constexpr size_t row_bytes = 24 * 36;
+    const size_t offset = (dm.base_words * sizeof(uint32_t) + 127) & ~size_t(127);
+    const size_t bytes_q8 = offset + n_tok * row_bytes;
+    const bool packed = input_q8 && direct && !tile && !adapters_.tokens && L.gu_type == 39 && L.d_type == 39 &&
+                        L.down_sectors && n_embd_ == 768 && n_ff_ == 4096 && bytes_q8 <= kMetaBytes;
+    if (packed) {
+        std::memcpy(reinterpret_cast<unsigned char*>(h_meta_) + offset, input_q8, n_tok * row_bytes);
+        if (!ck(cudaMemcpyAsync(d_meta_, h_meta_, bytes_q8, cudaMemcpyHostToDevice, s), "plan + q8", err)) return false;
+    } else if (mapped_input && direct && meta_map_ && !tile) {
         // As in arm, read the mapped rows and stage the plan in the quantizer's launch.
         if (!map_activations(x, err)) return false;
         std::atomic_thread_fence(std::memory_order_release);
@@ -707,9 +719,14 @@ bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout
         if (!add_adapters(L, true, d_meta_, n_tok * k, ids, k, rows, err)) return false;
     } else {
         const bool dep_prev = basalt::kernels::native_grouped_set_dependents(false);
-        basalt::kernels::native_expert_grouped(L, dm.ptr, dm.start, dm.count, dm.dst, dm.tok, groups, rows, d_q8_,
-                                               d_scratch_, d_out_, s);
+        void* input = packed ? static_cast<void*>(reinterpret_cast<unsigned char*>(d_meta_) + offset) : d_q8_;
+        basalt::kernels::native_expert_grouped(L, dm.ptr, dm.start, dm.count, packed ? dm.out_row : dm.dst, dm.tok,
+                                               groups, rows, input, d_scratch_, packed ? out : d_out_, s);
         basalt::kernels::native_grouped_set_dependents(dep_prev);
+        if (packed) {
+            launched_direct_ = true;
+            return true;
+        }
         if (!add_adapters(L, false, d_meta_, n_tok * k, ids, k, rows, err)) return false;
     }
     if (direct) {   // the rows straight into the host `out` (zero-copy, coalesced float4 writes)

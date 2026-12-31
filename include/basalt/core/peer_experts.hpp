@@ -187,7 +187,8 @@ public:
     /// For small windows with direct output, mapped_input lets the quantizer read x in place.
     /// The caller holds the portable mapped input unchanged through finish.
     bool launch_layout(int64_t layer, const kernels::NativeExpertLayout& L, const float* x, const int32_t* ids, int64_t n_tok,
-                       int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input = false);
+                       int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input = false,
+                       const void* input_q8 = nullptr);
     /// What `launch` adds to its rows after the down product: the layer's column of the table on this card, and each token's adapter
     /// (host; -1: none). Holds until the next call; needs open_adapters. For native formats with the plain SwiGLU.
     struct RowAdapters {

@@ -159,7 +159,7 @@ void peer_return(const PeerChain& c, const float* out, float* rows, const int32_
 /// those experts are neither rung nor published (their ids_m entries are -1): the host only sees the pairs the CPU computes.
 void moe_ring(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* x, int width, int layer,
               float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, void* stream, bool peer_only = false,
-              const uint8_t* peer_has = nullptr);
+              const uint8_t* peer_has = nullptr, bool share_q8 = false);
 /// Pair p off the card takes row p of `host_rows` (mapped) into row p of `out` once the bell's done matches `seq`; with
 /// `link` (link.has non-null) a pair the peer card computes takes its row from link.rows instead (the peer's flag has been
 /// waited for by peer_wait, which the caller launches first). With
