@@ -1,4 +1,4 @@
-f418907bc9ecc4b6020d60e951b06802c9e4d2de2fb79718d73665a8a460f2f3  ./README.md
+3ed420c09e09e406c22b8656937e5527a643c2d2ef721b620e691c92eaeb6834  ./README.md
 421866bbf1171d842685506afd41bce6c1bf9018e8ebc4fc100580857905a3de  ./combined/1-control31.json
 b8cdc82b1995a187f4c981497a9a401c681f68011c8e20da200dd79817674111  ./combined/2-pair31.json
 ae063d8ba58181295e380c880527f8425bd39a485c8bbc6acd4e3b5aee6838af  ./combined/3-pair31.json
@@ -26,6 +26,17 @@ a01deb4ffc1b049ad3e21a3dab04bcd4949a626b4addacbdbcadff58ec8cbe62  ./combined/ide
 b104cb7d187e186dbd48d563c288dd0d40a8a2b1aade1fac35d44734507de84c  ./combined/prompt.txt
 b1d638819f346654f590d82cbc44142b5e92785650d71a8c1cdb91df869ef956  ./combined/slots.txt
 fde65177a0565862ee2920c77ed236cf58cc41be9fa5e2ae295a681c1d5666d3  ./combined/two-card.json
+b0d09cd2e1ebfaf3cc13081af99cf87e194a959faa73d4ed1f1826aa873e596a  ./projections/1-control31.json
+b2a1aa46ff0f18bf536b8e6c910df53ac449f50c4e9f27737c9387951c073ca1  ./projections/2-projfull31.json
+aa09ec946dcf4aea1d241343de41ef62515d65943bca9c42e59ff7734c831086  ./projections/3-projfull31.json
+631e86c2de1b599403facf580026bc493804d75695ecf56941692241ae6b6ec6  ./projections/4-control31.json
+69898eb782532ba4dc8b7b7668309925113722822dc5a6fd69c29289393d1ac2  ./projections/README.md
+34bc4261273d95c97941f3643c765ed7cfcd2c233f1bc6f73f5e9857fdddd557  ./projections/checks.txt
+c112d8683dcac46d24be833d891f3e1b3e84db902bbc199ec1b1488262b05ede  ./projections/final-build.txt
+5a8a221b4f4f1620c27fed3dd2e05d8b4d60949b1de34f4338d24a965622f8f9  ./projections/final-parity.txt
+a01deb4ffc1b049ad3e21a3dab04bcd4949a626b4addacbdbcadff58ec8cbe62  ./projections/identity.txt
+155636e0db047a5368cbef035529d2066aad1ae51fbfb9979058c30ca0304c95  ./projections/nvcc.txt
+8ff5e47bd3eeb2af15d807b1d4cbd3178b10cca5199786f5561201869be4e3c3  ./projections/parity.txt
 5f5b345a8316806ee0a8243660d88f303917ffcc14c427d68d902591c056c36d  ./router/1-stock31.json
 fe6069bb88900511836b153a6012840fe3eb1e4bc897268d50104903a683fad4  ./router/2-route31.json
 4a7b8939afd15d80fee1a10eddd2d7fccee7b7eae43999c80685f8dfe81e7232  ./router/3-route31.json

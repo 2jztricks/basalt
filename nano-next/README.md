@@ -1,6 +1,6 @@
 # Mistral 5 Nano on two GPUs
 
-[Combined build, model, config, cards and patch](combined) · [Checksums](SHA256SUMS)
+[Combined build, model, config, cards and patch](combined) · [Projections alone](projections) · [Checksums](SHA256SUMS)
 
 ## Isolated router and CPU measurements
 

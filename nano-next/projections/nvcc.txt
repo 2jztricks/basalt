@@ -1,0 +1,3 @@
+peer_projection.cu nvcc --time (wall) 3.247 s
+peer_publish.cu nvcc --time (wall) 3.057 s
+peer_fold.cu nvcc --time (wall) 3.114 s
