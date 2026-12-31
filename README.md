@@ -18,9 +18,9 @@ main card, RTX 5060 Ti 16 GB at 180 W as the second, both on PCIe 5.0 x8, withou
 | Name in the files | Source |
 | --- | --- |
 | `main`, `base` | Basalt `c3500f6960` |
-| `layout-change` | `c90444a1b9` for one slot, `6d735d44da` for two, on branch `mistral5-peer-decode` |
+| `layout` | branch `mistral5-peer-decode`, `c90444a1b9` for one slot and `6d735d44da` for two. Its head `a1e5683408` only takes one-card starts with several slots back out |
 | `lone-slot` | `306697b94e` on branch `mistral5-lone-slot` |
-| `both-changes` | the two branches merged |
+| `both-changes` | `6d735d44da` and `306697b94e` merged |
 | `tuned` | the engine on branch `two-card-nano` |
 
 ## Model packs

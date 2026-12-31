@@ -1,0 +1,4 @@
+live service stopped
+ref: 2100 tokens, 3 requests
+new: 2100 tokens, 3 requests
+GREEDY DIFFERS: conv, token 2: ref [9420, 14852, 8745, 5530, 12003] new [3482, 41707, 1263, 5204, 8745] (logs: /tmp/greedy-identity-3rvj9xo5)
