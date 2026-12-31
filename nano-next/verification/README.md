@@ -6,12 +6,16 @@
 
 The [archived console series](../../page/tuned-two-cards.json) reached [288.8 tokens/s](../../cards/tuned-two-cards.png) once in five runs. The median was 271.7. That was a different build based on Nano.3. We also ran the original executable again with two fixed seeds. Conversation reached 255.7 and 286.0. No row below uses the old card as a result for a new build.
 
-The [previous integration](https://github.com/2jztricks/basalt/pull/2) is the baseline. Its tree is identical to the measured source at [51bd13e2f3](https://github.com/2jztricks/basalt/tree/51bd13e2f326789cfd81bfca4aef732bb47b7d12). The two changes common to the candidates are
+The [previous integration](https://github.com/2jztricks/basalt/pull/2) is the baseline. Its tree is identical to the measured source at [51bd13e2f3](https://github.com/2jztricks/basalt/tree/51bd13e2f326789cfd81bfca4aef732bb47b7d12). The two common changes are listed below.
 
 1. [bc55c8619](https://github.com/2jztricks/basalt/commit/bc55c8619) gives one eligible greedy text request up to 32 rows of independent verification space. The segmented batch keeps its existing bound. Admission, a second active or partial slot, constraints, images and adapters exclude the wider copy path. This helps long predictable spans.
 2. [051ba64ae](https://github.com/2jztricks/basalt/commit/051ba64ae) checks placement on both GPUs and in RAM. When backing stays stable it only looks up changed slots. Backing changes keep the full rebuild.
 
 We also tried [repacking the resident weights](https://github.com/2jztricks/basalt/commit/ae2fe9f9e) for 64 outputs and writing coalesced results directly to mapped rows on the helper. It recovered a lot of JSON throughput with dynamic placement but slowed all three fixtures with frozen placement. That experiment is available separately. The CPU path keeps the reduction order of the reference. We did not port the old approximate activation function or add expert skipping.
+
+### Reviewing individual commits
+
+To review changes in isolation, begin at 8d27c6f71 and apply [lookup](lookup.diff.gz), then [placement](placement.diff.gz). Stop here for the two common changes. Optionally add either [coalesced](coalesced.diff.gz) for a 32-output gather or [alternate](alternate.diff.gz) for the 64-output trial. The latter two replace the same code. Every step has a verified [input and output tree](apply.txt). The full patches in the reproduction section do not require these individual patches.
 
 ## Fixed requests with adaptive placement
 
@@ -37,6 +41,11 @@ Each cell is the median across all cards in that series. The last column links t
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Previous integration](../review/complete/results.json) | 3 | 246.9 | 845.6 | 240.0 | 7,379.2 | [268.0](../review/complete/run2.png) |
 | [64 outputs, ae2fe9f9eb](results.json) | 5 | 261.0 | 1,061.4 | 244.5 | 7,366.0 | [277.6](run4.png) |
+| [64 outputs on updated main, 8ec86701f9](main-results.json) | 5 | 252.8 | 1,066.2 | 247.2 | 7,366.8 | [264.3](main-run3.png) |
+
+### Why one card is faster
+
+[Per-run acceptance and inferred time per pass](conversation.csv) use the console's reported tokens per pass divided by its displayed tokens/s. These are estimates from rounded rates. For example, on ae2fe9f9eb, run 4 generated 2.151 tokens per pass at about 7.75 ms. Run 3 had a slightly faster pass at 7.65 ms but only 1.996 tokens per pass. The former reached 277.6 tokens/s and the latter 261.0. Holding one factor fixed, matching 288.8 from run 4 would require about 2.24 tokens per pass or a reduction in pass time to 7.45 ms. This arithmetic describes the gap. It is not a forecast.
 
 ## Frozen placement
 
@@ -56,6 +65,18 @@ The command below fixes the expert profile, disables adaptive tier changes and s
 
 The warm resident DOWN microbench against row-major also regressed. Two rows took 7.488 versus 5.511 µs per call (669.5 versus 909.7 logical GB/s). Three rows took 9.024 versus 6.696 µs (555.6 versus 748.7 GB/s). The microbench uses a different reference from the system benchmark.
 
+### 32-output gather
+
+[A](f1-A.json) · [C](f2-C.json) · [C](f3-C.json) · [A](f4-A.json). A is 51bd13e2f3 and C is [dc3265fa1a](https://github.com/2jztricks/basalt/commit/dc3265fa1a0e14f6aecf3c16e8564a0bba7e5ce9). C retains the original weight layout and its reduction order. It collects 32 output lanes before the mapped return. Calls with adapters retain the compact buffer and scatter.
+
+| Fixture | ms/window | passes/s | tokens/s | Change |
+| --- | --- | --- | --- | ---: |
+| Conversation | 12.229, 12.200, 12.201, 12.251 | 81.77, 81.96, 81.96, 81.62 | 171.3, 171.7, 171.6, 170.9 | +0.32% |
+| JSON | 42.458, 43.390, 42.798, 42.637 | 23.55, 23.05, 23.37, 23.45 | 294.0, 287.7, 291.6, 292.7 | -1.26% |
+| Prose | 8.115, 8.108, 8.103, 8.134 | 123.23, 123.33, 123.40, 122.93 | 218.7, 218.8, 219.0, 218.1 | +0.23% |
+
+In the [warm microbench](gather-parity.txt), two rows took 4.480 µs versus 5.567 for row-major, or 1,119.1 versus 900.6 logical GB/s. Three rows took 6.848 versus 6.592 µs (732.1 versus 760.5 GB/s). The two-row improvement did not translate proportionally to full-model throughput. The [build checks](gather-checks.txt) and [all 2,100 frozen greedy IDs](gather-identity.txt) passed. The resident path passed the same bitwise width and rollback checks with the same maximum errors against FP64.
+
 ## Correctness and limitations
 
 - [Build checks](checks.txt), [batch planning](planning.txt) and [GPU and CPU tests](parity.txt) passed. The 64-output sector path matched row-major exactly at widths 1, 2, 3, 4, 8, 16 and 32 and on rollback. Maximum error against FP64 was 1.621e-5 absolute and 2.967e-3 relative for nonzero values. The CPU sector test reported 5.972e-6 absolute and 1.190e-4 relative.
@@ -67,7 +88,7 @@ The warm resident DOWN microbench against row-major also regressed. Two rows too
 
 Use the [pack source and conversion](../../mapped-window/#pack). The pack is 59,214,119,824 bytes, SHA-256 `a1b1737fc839e2a9aa9d710d4903e599a4015523087c51f57a59caedd4704670`. The machine has a Ryzen 9 7950X3D, 128 GB RAM, RTX 5080 16 GB (360 W) first and RTX 5060 Ti 16 GB (180 W) second. Both links are PCIe 5.0 x8. The engine reports no direct peer reachability. It uses mapped host transfers. Linux x64, CUDA 13.0.88, driver 620.70.06, Release, SM 120.
 
-Clone the PR branch below, or use one of the tested patch applications. For a clean upstream checkout at 7b156b7cdb8b24eec616fb03c2b778f2baf03c58, [proposal.diff.gz](proposal.diff.gz) includes the rest of the two-card work and the host KV bound. Use [proposal-review.diff.gz](proposal-review.diff.gz) only on the previous fork integration 8d27c6f71. In either checkout, run `gzip -dc FILE.diff.gz | git apply --index -` then compare `git write-tree` to [apply.txt](apply.txt). An application check only verifies the source tree. Results below always name the exact executable tested.
+Clone the PR branch below, or use one of the tested patch applications. For a clean upstream checkout at 7b156b7cdb8b24eec616fb03c2b778f2baf03c58, [proposal.diff.gz](proposal.diff.gz) includes the rest of the two-card work and the host KV bound. Use [proposal-review.diff.gz](proposal-review.diff.gz) only on the previous fork integration 8d27c6f71. In either checkout, run `gzip -dc FILE.diff.gz | git apply --index -` then compare `git write-tree` to [apply.txt](apply.txt). An application check only verifies the source tree. Results above always name the exact executable tested.
 
 ```sh
 git clone --branch nano-verification https://github.com/2jztricks/basalt.git
@@ -87,5 +108,9 @@ bin/basalt-bench --model "$PACK" --fixtures data/bench/mistral5 --gpu 0,1 --gpu-
 
 .venv/bin/python tools/greedy_identity.py "$REF" bin/basalt --model "$PACK" --tokens 700 -- --gpu 0,1 --gpu-mode peer --peer-reserve-mib 1280 --spec 4 --max-context 65536 --max-running 2 --kv int8 --pool-workers 11 --expert-cache 2600 --diag-tier-frozen --expert-profile data/profiles/mistral5-72x512.prof
 ```
+
+[Download replay.py](replay.py) and run `python3 replay.py > run.json` in the selected checkout with Node.js available and the local console running. It sends six requests on loopback and retains only timings, usage and hashes. To check a published rate offline, put [screen.json](screen.json) alongside the script and run `python3 replay.py --archive tables`.
+
+For the two common changes on the updated base use [a320c2e44d](https://github.com/2jztricks/basalt/tree/a320c2e44decbcbd5fe64b5e47db36857bf3fa75) ([checks](proposal-main-checks.txt)). To test only the same changes plus the 32-output gather, [cb0f37a46d](https://github.com/2jztricks/basalt/tree/cb0f37a46d2b3efc7d85c34287f8b0479bde0b4f) has [build checks](gather-main-checks.txt) and [gather.diff.gz](gather.diff.gz) on 7b156b7cd. The corresponding [gather-review.diff.gz](gather-review.diff.gz) starts from 8d27c6f71.
 
 For the 64-output experiment alone, [ae2fe9f9eb](https://github.com/2jztricks/basalt/tree/ae2fe9f9ebcbfd1e41a0e296e1af23dbe80edf06) corresponds to [all.diff.gz](all.diff.gz) on ef94da16e or [increment.diff.gz](increment.diff.gz) on 8d27c6f71. The [7b156b7cd integration](https://github.com/2jztricks/basalt/tree/8ec86701f9e125e65a7814c4baab6786453388ff) has its own [latest.diff.gz](latest.diff.gz) and [build checks](latest-checks.txt). It preserves the upstream bound on host KV staging independently of the prompt length used to schedule overlapping prefill. Each patch is standalone. Use only one patch for the selected base. [Applied tree IDs](apply.txt) have been verified with a clean index.

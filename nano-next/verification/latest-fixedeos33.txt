@@ -1,0 +1,9 @@
+reference basalt mistral5: peer GPU 1: 4292 experts
+reference basalt mistral5: VRAM expert tier 2.62 GiB, 29 of 512 experts per layer (6%); CPU pool 11 workers
+reference basalt mistral5: VRAM expert tier copies by layer (the model's weights): 40 40 40 36 38 36 28 27 31 23 25 23 26 24 28 21 27 22 30 28 27 21 22 22 23 23 27 30 53
+reference basalt mistral5: VRAM expert tier seed: 841 of 841 copy slots filled from the 364 experts a layer held in RAM
+reference basalt: error: mistral5: --expert-cache 2600: only 29 per layer fit (8.11 GiB free, 512 MiB reserve); use a smaller value or auto
+Traceback (most recent call last):
+  File "<stdin>", line 15, in <module>
+AssertionError
+refused: bench exit 1
