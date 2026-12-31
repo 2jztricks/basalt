@@ -1,0 +1,266 @@
+{
+  "prompts": [
+    [
+      [
+        0,
+        157,
+        "Write 10 paragraphs about the life cycle of a star. Include a chapter about element 1."
+      ],
+      [
+        1,
+        331,
+        "Implement a Python class for a sparse graph with weighted edges. Give at least 3 worked examples."
+      ]
+    ],
+    [
+      [
+        2,
+        198,
+        "Write 10 paragraphs about the life cycle of a star. Include a chapter about element 2."
+      ],
+      [
+        3,
+        354,
+        "Implement a Python class for a sparse graph with weighted edges. Give at least 4 worked examples."
+      ]
+    ],
+    [
+      [
+        4,
+        239,
+        "Write 10 paragraphs about the life cycle of a star. Include a chapter about element 3."
+      ],
+      [
+        5,
+        377,
+        "Implement a Python class for a sparse graph with weighted edges. Give at least 5 worked examples."
+      ]
+    ]
+  ],
+  "sessions": {
+    "A": [
+      [
+        {
+          "i": 0,
+          "limit": 157,
+          "hash": "d9d489c00505380436ea67189e744fd984a4c99b88aecb81f7ed0d518233c714",
+          "finish": "length",
+          "n": 157,
+          "wall": 1.9967
+        },
+        {
+          "i": 1,
+          "limit": 331,
+          "hash": "e5cf91bc8c5f260baa7225e7327e08846072e3af10c7edc0a928b8b1cfcbba9f",
+          "finish": "length",
+          "n": 331,
+          "wall": 2.6453
+        }
+      ],
+      [
+        {
+          "i": 2,
+          "limit": 198,
+          "hash": "6f85263613f564b1516ad8ad8a6c8b535227433ff7b51938551dbab6d1fd9e38",
+          "finish": "length",
+          "n": 198,
+          "wall": 1.2603
+        },
+        {
+          "i": 3,
+          "limit": 354,
+          "hash": "be513241521936d7a7cecd29c892708b1447fa87ce9193947ec12bd0c2407546",
+          "finish": "length",
+          "n": 354,
+          "wall": 1.8764
+        }
+      ],
+      [
+        {
+          "i": 4,
+          "limit": 239,
+          "hash": "c0c304da01b852f1ff3473d401b871250ea6f8dd7c9191bac2ab08394e5c9c14",
+          "finish": "length",
+          "n": 239,
+          "wall": 1.5941
+        },
+        {
+          "i": 5,
+          "limit": 377,
+          "hash": "e13189bb69440face192c5707aa752c95f6c95acbf703c103c0b66c89717dcde",
+          "finish": "length",
+          "n": 377,
+          "wall": 2.1401
+        }
+      ]
+    ],
+    "B": [
+      [
+        {
+          "i": 0,
+          "limit": 157,
+          "hash": "608e3275afa0393b1d8cae83ca326c66ec3d67e312fa7e3a6d9deb6e6c9ec0e5",
+          "finish": "length",
+          "n": 157,
+          "wall": 1.2857
+        },
+        {
+          "i": 1,
+          "limit": 331,
+          "hash": "1eee085490eb61b46c7d66a3d829394cd901cc7007e6367b609f9f3a4aac99cf",
+          "finish": "length",
+          "n": 331,
+          "wall": 1.9985
+        }
+      ],
+      [
+        {
+          "i": 2,
+          "limit": 198,
+          "hash": "e5acaf85a996f051d954ba5351d56a4d032e7c415ed9b38e2c0172a6885d6c58",
+          "finish": "length",
+          "n": 198,
+          "wall": 1.191
+        },
+        {
+          "i": 3,
+          "limit": 354,
+          "hash": "1d76703c0841a482aa5fdd016b142cb1f1aa4ac75162698a3b34c40cf8b0d157",
+          "finish": "length",
+          "n": 354,
+          "wall": 1.8548
+        }
+      ],
+      [
+        {
+          "i": 4,
+          "limit": 239,
+          "hash": "683546a60bfb9ae4b7a8dd02f1e2fbf865e97142d5b34bbd2edd6a193b5b8e8b",
+          "finish": "length",
+          "n": 239,
+          "wall": 1.6208
+        },
+        {
+          "i": 5,
+          "limit": 377,
+          "hash": "ec74a42b607bad7b47760db733d5353d56ef57c32e17f6afbc7f00b14ca73d70",
+          "finish": "length",
+          "n": 377,
+          "wall": 2.1315
+        }
+      ]
+    ],
+    "B_after_console": [
+      [
+        {
+          "i": 0,
+          "limit": 157,
+          "hash": "d9d489c00505380436ea67189e744fd984a4c99b88aecb81f7ed0d518233c714",
+          "finish": "length",
+          "n": 157,
+          "wall": 1.2085
+        },
+        {
+          "i": 1,
+          "limit": 331,
+          "hash": "2933aa68c787a48cf1c8fd1ea55431e0c1abd915aa8dff1557801f1d6cce88c6",
+          "finish": "length",
+          "n": 331,
+          "wall": 1.893
+        }
+      ],
+      [
+        {
+          "i": 2,
+          "limit": 198,
+          "hash": "10b6f36983d1aff19f75bf78d88b3b58351b1297d04633936e96b8b16d1739d5",
+          "finish": "length",
+          "n": 198,
+          "wall": 1.3737
+        },
+        {
+          "i": 3,
+          "limit": 354,
+          "hash": "7d5012206b0103ec4bf412eab5e0b8c1045131d1bd7e24c51b5a46e8b0accf72",
+          "finish": "length",
+          "n": 354,
+          "wall": 1.9497
+        }
+      ],
+      [
+        {
+          "i": 4,
+          "limit": 239,
+          "hash": "7a6fc538bedfe7927d0c7aa5153e1a46cdf5d83d4e7ca7f3aa262252804fc31b",
+          "finish": "length",
+          "n": 239,
+          "wall": 1.652
+        },
+        {
+          "i": 5,
+          "limit": 377,
+          "hash": "880318b3d3b17fe43809b5a1b67fc08b59208497ce8f97c5c3409d77efbe0a17",
+          "finish": "length",
+          "n": 377,
+          "wall": 2.2018
+        }
+      ]
+    ],
+    "G_after_console": [
+      [
+        {
+          "i": 0,
+          "limit": 157,
+          "hash": "d9d489c00505380436ea67189e744fd984a4c99b88aecb81f7ed0d518233c714",
+          "finish": "length",
+          "n": 157,
+          "wall": 1.1693
+        },
+        {
+          "i": 1,
+          "limit": 331,
+          "hash": "c00e918c3dd9bf47ba1803ef4f8561942a05035e63dbb38922d950eb48892b41",
+          "finish": "length",
+          "n": 331,
+          "wall": 1.727
+        }
+      ],
+      [
+        {
+          "i": 2,
+          "limit": 198,
+          "hash": "779e3b11450f1beac5ab06d92d2177e4efc186e27a29e72611edc8c640119166",
+          "finish": "length",
+          "n": 198,
+          "wall": 1.2081
+        },
+        {
+          "i": 3,
+          "limit": 354,
+          "hash": "25d3a29ea07bfe748dd57160d5c8af07806e75811a90af58747c9cae011dae29",
+          "finish": "length",
+          "n": 354,
+          "wall": 1.9394
+        }
+      ],
+      [
+        {
+          "i": 4,
+          "limit": 239,
+          "hash": "bdecf6753334b928b4f6321964acb5ddc6b4a8f3cae7d15de53c872bc14ac9a9",
+          "finish": "length",
+          "n": 239,
+          "wall": 1.5485
+        },
+        {
+          "i": 5,
+          "limit": 377,
+          "hash": "9a35d7d3c848f8ef268226ba1cd67bc0cdfdcbf5d2101ee3f27726547edb696e",
+          "finish": "length",
+          "n": 377,
+          "wall": 2.0112
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+GPU 0
+capture_or_direct_test: ok
+GPU 1
+capture_or_direct_test: ok

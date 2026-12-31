@@ -1,0 +1,310 @@
+PASS
+peer projection plan passed
+suffix_drafter unit tests: OK
+prior: mtp k=3 expected 3.24 tokens, 72.8 tok/s (plain 48.8)
+after rejections: none, p0 0.42
+long lookup match, measured costs: lookup k=3 expected 3.55, 86.8 tok/s
+long lookup match, cheap wide verify: lookup k=8 expected 6.60, 328.3 tok/s
+after full acceptance: mtp k=8 (was 3), p0 1.000
+MTP acceptance -> choice (default cost model):
+  p=0.50: none k=0, 48.8 tok/s
+  p=0.60: mtp k=1, 56.1 tok/s
+  p=0.70: mtp k=1, 58.7 tok/s
+  p=0.80: mtp k=1, 63.9 tok/s
+  p=0.86: mtp k=3, 70.8 tok/s
+  p=0.90: mtp k=3, 76.3 tok/s
+  p=0.95: mtp k=5, 84.6 tok/s
+controller tests: OK
+draft_policy_test
+  no proposal: the MTP window                                        ok
+  rejected short-match drafts: their rate falls below 0.15           ok
+  rejected short-match drafts: no longer taken                       ok
+  accepted long-match drafts: their rate rises above 0.9             ok
+  accepted long matches: the full lookup window is taken             ok
+  buckets are separate: short matches still not taken                ok
+  never beyond the window cap                                        ok
+  a mediocre lookup does not replace a strong MTP window             ok
+  an unmeasured size is probed for a confident lookup                ok
+  after the probes, the measured cost decides                        ok
+  a size measured long ago is probed again                           ok
+  drafter: a size measured dear is not taken at first                ok
+  drafter: accepted drafts fill the window once its cost is known    ok
+  drafter: the dear size's cost is measured again                    ok
+  drafter: middling chances stop at 2 or 3 rows                      ok
+  drafter: no deeper than the rows pay                               ok
+  drafter: an overstated chance is calibrated down                   ok
+  drafter: the window shrinks with the calibrated chance             ok
+  drafter: cheap rows take more drafts at the same chances           ok
+  drafter: never more rows than drafts + 1                           ok
+  drafter: never beyond the cap                                      ok
+  drafter: no drafts, one row                                        ok
+  drafter vs lookup: no proposal, the drafter's window               ok
+  drafter vs lookup: a long reliable copy takes a wide window        ok
+  drafter vs lookup: never beyond the cap                            ok
+  drafter vs lookup: a failing short copy loses to sure drafts       ok
+  no width preference during warmup                                  ok
+  ordinary and untimed policies keep the best rate                   ok
+  near tie keeps the second row and allows its draft                 ok
+  a clear loss still drops the second row                            ok
+  lookup competes against the unadjusted rate                        ok
+  near tie keeps a single row and stops early                        ok
+  a round without a timing clears the preference                     ok
+  (may_verify stopped 5014 of 16901 asks)
+  may_verify: a draft ruled out is in no window of any later chances ok
+  may_verify: the window of the drafts made is the full window       ok
+  may_verify: drafts are ruled out                                   ok
+  may_verify: a weak second draft is not made                        ok
+  may_verify: no draft past the drafts or the cap                    ok
+  untimed: the picks do not depend on the round times                ok
+  spill prior: spilled off-card share matches the CPU-spilled shape  ok
+  spill prior: on-card placement has a flatter unmeasured row cost than spilled ok
+  spill prior: non-monotonic block drafts take a wider window when resident ok
+  spill prior: measured round times still govern once observed       ok
+  observe_cost: learns flat resident cost curve across early windows ok
+  observe_cost: leaves drafter confidence bins untouched             ok
+  drafting that pays: drafts nearly every round                      ok
+  drafting that loses: paused for most rounds                        ok
+  drafting that loses: measured below plain rounds                   ok
+  drafting that turns cheap: drafts again                            ok
+  untimed: always drafts                                             ok
+  kShape covers 1..kMaxT with finite strictly increasing costs       ok
+  zero-acceptance drafts do not pick t >= 17                         ok
+  a wider series leaves the calibrated costs alone                   ok
+  observe_cost(17, 40.0) keeps every cost finite and positive        ok
+PASS
+wide_copy_test
+  a request starts at the neural width                               ok
+  a strong match starts at 8 rows                                    ok
+  copies that hold double the width up to the verifier's             ok
+  a wide miss goes back to the neural width at once                  ok
+  a strong match waits for the cooldown too                          ok
+  a match of twice LONG_ORDER goes through, at half the width        ok
+  the cooldown lasts two rounds                                      ok
+  after it the copy goes on at half the width                        ok
+  a low acceptance halves the width again                            ok
+  a request starts at the neural width                               ok
+  a strong match starts at 8 rows                                    ok
+  copies that hold double the width up to the verifier's             ok
+  a wide miss goes back to the neural width at once                  ok
+  a strong match waits for the cooldown too                          ok
+  a match of twice LONG_ORDER goes through, at half the width        ok
+  the cooldown lasts two rounds                                      ok
+  after it the copy goes on at half the width                        ok
+  a low acceptance halves the width again                            ok
+  greedy under a grammar ramps the same way                          ok
+  greedy and unconstrained: the whole width at once                  ok
+  a clean strong start doubles from its own width                    ok
+  a middling round leaves the width                                  ok
+  a short clean copy does not end the cooldown early                 ok
+  a long match that holds does                                       ok
+  a window of two rows proves nothing                                ok
+  a miss at the neural width costs no cooldown                       ok
+  a series starts at 16 rows                                         ok
+  a series that holds doubles                                        ok
+  a series that breaks off waits, then tries again                   ok
+  a series that holds clears the misses before it                    ok
+  three misses in a row end the request's wide series                ok
+  copies behind a match go on without them                           ok
+  a verifier no wider than the drafter's window has no wide copies   ok
+  a greedy streak leaves the sampled rate alone                      ok
+  sampled misses leave the greedy rate alone                         ok
+  each kind's window follows its own rate                            ok
+  against stated chances too                                         ok
+  a tree that broke off gives way to a long match                    ok
+  one that held keeps its window where the copy parts from it        ok
+  a copy that goes on as the tree does still widens the window       ok
+  sampled choose() ignores parts so parting from a tree never shifts the odds ok
+  a copy between them does not change that                           ok
+  the next tree that breaks off gives way again                      ok
+  lookahead window() rescues draft 0 (P=0.55)                        ok
+  causal window() stops left-to-right (P=0.50)                       ok
+  window_with_tail keeps causal neural prefix                        ok
+  window_with_tail adds tail when all neural drafts pass             ok
+  lookahead choose_window() flips lookup choice (P=0.55)             ok
+  causal choose_window() agrees regardless of later drafts (P=0.50)  ok
+PASS
+[spec] 4 passed
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 8, second card 0, RAM 16, file 24; main card copies 0 (15586 MiB free as the tier opened)
+basalt: warning: 72 experts on SSD (0.0 GiB) · free 0.0 GiB RAM, or --gpu 0,1 --gpu-mode peer
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.00 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (16 of 48 experts per layer) loaded in 0.0 s
+basalt test: TIER final: 9 lookups: 33.3% VRAM, 0.0% second card, 0.0% bus copy, 66.7% CPU (file 33.3%); promoted 0, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt test: TIER final: 3 experts read into the RAM tier (through the file cache)
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 8, second card 0, RAM 16, file 24; main card copies 0 (15584 MiB free as the tier opened)
+basalt: warning: 72 experts on SSD (0.0 GiB) · free 0.0 GiB RAM, or --gpu 0,1 --gpu-mode peer
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.00 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (16 of 48 experts per layer) loaded in 0.0 s
+basalt test: TIER final: 33 lookups: 9.1% VRAM, 0.0% second card, 45.5% bus copy, 45.5% CPU (file 9.1%); promoted 1, dropped 0, bus 50%/50%, home claims 1, peer moves 0, peer up 0
+basalt test: TIER final: 3 experts read into the RAM tier (through the file cache)
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 8, second card 0, RAM 16, file 24; main card copies 0 (15584 MiB free as the tier opened)
+basalt: warning: 72 experts on SSD (0.0 GiB) · free 0.0 GiB RAM, or --gpu 0,1 --gpu-mode peer
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.00 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (16 of 48 experts per layer) loaded in 0.0 s
+basalt test: TIER final: 9 lookups: 33.3% VRAM, 0.0% second card, 0.0% bus copy, 66.7% CPU (file 33.3%); promoted 0, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt test: TIER final: 3 experts read into the RAM tier (through the file cache)
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+basalt test: RAM expert tier size classes: 3 of 3 layers in 2 classes [0.11 0.15] MiB (48 experts in 0.01 GiB vs 39 uniform)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 8, second card 0, RAM 16, file 24; main card copies 0 (15584 MiB free as the tier opened)
+basalt: warning: 72 experts on SSD (0.0 GiB) · free 0.0 GiB RAM, or --gpu 0,1 --gpu-mode peer
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.00 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (16 of 48 experts per layer) loaded in 0.0 s
+basalt test: TIER final: 9 lookups: 33.3% VRAM, 0.0% second card, 33.3% bus copy, 33.3% CPU (file 33.3%); promoted 0, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt test: TIER final: 3 experts read into the RAM tier (through the file cache)
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 8 (15584 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 24 of 24 copy slots filled from the 48 experts a layer held in RAM
+basalt test: TIER final: 27000 lookups: 21.1% VRAM, 0.0% second card, 24.8% bus copy, 54.1% CPU (file 0.0%); promoted 15298, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: k=1 hit rate 0.209 (1881 of 9000)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 8 (15584 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 24 of 24 copy slots filled from the 48 experts a layer held in RAM
+basalt test: TIER final: 27000 lookups: 21.7% VRAM, 0.0% second card, 20.9% bus copy, 57.3% CPU (file 0.0%); promoted 9066, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: k=2 hit rate 0.219 (1974 of 9000)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 8 (15584 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 24 of 24 copy slots filled from the 48 experts a layer held in RAM
+basalt test: TIER final: 27000 lookups: 22.6% VRAM, 0.0% second card, 15.2% bus copy, 62.3% CPU (file 0.0%); promoted 5903, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: k=3 hit rate 0.235 (2113 of 9000)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.8 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 24 (15584 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.01 GiB, 24 of 48 experts per layer (50%); CPU pool 23 workers
+basalt test: VRAM expert tier copies by layer (the model's weights): 36 24 12
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 72 of 72 copy slots filled from the 48 experts a layer held in RAM
+basalt test: VRAM expert tier lends 0.00 GiB: 37 of its 72 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 18 of its 37 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 37 of its 72 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 18 of its 37 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 37 of its 72 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 18 of its 37 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 37 of its 72 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 37 of its 72 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 56 of its 72 slots stay (their most recent experts)
+basalt test: TIER final: 6900 lookups: 46.2% VRAM, 0.0% second card, 0.0% bus copy, 53.8% CPU (file 0.0%); promoted 3714, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: bounded lend keeps 37 of 72 slots (by layer 13/36, 12/24, 12/12)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.7 GiB free
+basalt test: peer GPU 1: 39 experts
+basalt test: expert homes of 48 per layer: main card 0, second card 13, RAM 35, file 0; main card copies 8 (15584 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.00 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (35 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 24 of 24 copy slots filled from the 35 experts a layer held in RAM
+basalt test: peer GPU 1 prompt share: keeping default (post-pin free 15128 MiB, budget 8 MiB)
+basalt test: TIER final: 7200 lookups: 16.4% VRAM, 26.8% second card, 19.4% bus copy, 37.3% CPU (file 0.0%); promoted 1956, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt test: TIER final: host wait for peer GPU 1 stream: 0.0 ms
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt test: warning: the GPU homes in layers with per-expert sizes stay fixed, which slows decode: to follow use they need 0.0 GiB of RAM for the other experts, 2 MiB more than there is
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: two cards, 3328 second-card (1930) or bus-fetched lookups, 39 experts held by the second card
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.5 GiB free
+basalt test: expert homes of 48 per layer: main card 12, second card 0, RAM 36, file 0; main card copies 0 (15582 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.01 GiB, 12 of 48 experts per layer (25%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.01 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (36 of 48 experts per layer) loaded in 0.0 s
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: v8 compact RAM beside GPU homes ok (ram_bytes=33472512 == expected=33472512)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.4 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 24 (15564 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.03 GiB, 24 of 48 experts per layer (50%); CPU pool 23 workers
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 192 of 192 copy slots filled from the 48 experts a layer held in RAM
+basalt test: VRAM expert tier lends 0.01 GiB: 129 of its 192 slots stay (their most recent experts)
+basalt test: TIER final: 3844 lookups: 22.3% VRAM, 0.0% second card, 32.1% bus copy, 45.6% CPU (file 0.0%); promoted 1330, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: v8 2-class VRAM cache ok (vram=29360128 < uniform=30965760)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.3 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 24 (15564 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.02 GiB, 24 of 48 experts per layer (50%); CPU pool 23 workers
+basalt test: VRAM expert tier copies by layer (the model's weights): 30 30 24 24 18 18
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 144 of 144 copy slots filled from the 48 experts a layer held in RAM
+basalt test: VRAM expert tier lends 0.01 GiB: 91 of its 144 slots stay (their most recent experts)
+basalt test: VRAM expert tier lends 0.00 GiB: 78 of its 91 slots stay (their most recent experts)
+basalt test: the second card's homes follow use
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: v8 3-class VRAM cache ok (vram=23068672 < 2class=25795584 < uniform=30081024)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.2 GiB free
+basalt test: peer GPU 1: 174 experts
+basalt test: expert homes of 48 per layer: main card 0, second card 29, RAM 19, file 0; main card copies 8 (15542 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.01 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.02 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (19 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 48 of 48 copy slots filled from the 19 experts a layer held in RAM
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+basalt test: RAM expert tier size classes: 6 of 6 layers in 3 classes [0.11 0.15 0.20] MiB (12 experts in 0.00 GiB vs 6 uniform)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.2 GiB free
+basalt test: peer GPU 1: 108 experts
+basalt test: expert homes of 48 per layer: main card 8, second card 18, RAM 2, file 20; main card copies 0 (15540 MiB free as the tier opened)
+basalt: warning: 120 experts on SSD (0.0 GiB) · free 0.0 GiB RAM
+basalt test: VRAM expert tier 0.01 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt loader: the cards' share is read (0.02 GiB in 0.0 s); RAM next
+basalt test: RAM expert tier 0.0 GiB (2 of 48 experts per layer) loaded in 0.0 s
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt test: TIER final: 4800 lookups: 49.1% VRAM, 0.0% second card, 19.2% bus copy, 31.7% CPU (file 0.0%); promoted 2171, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+expert_tier_test: v8 peer compact ok (compact=29 > spill_uniform=18 homes/layer)
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.3 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 8 (15562 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 24 of 24 copy slots filled from the 48 experts a layer held in RAM
+basalt: expert pool: comparing 15 and 23 workers over 128 warm-up and 1024 measured CPU decode batches
+auto flags: resident 0.0 GB, pool-workers 23
+basalt generate: RAM floor 4.0 GiB of 113.2 GiB free
+basalt test: expert homes of 48 per layer: main card 0, second card 0, RAM 48, file 0; main card copies 8 (15144 MiB free as the tier opened)
+basalt test: VRAM expert tier 0.00 GiB, 8 of 48 experts per layer (17%); CPU pool 23 workers
+basalt test: RAM expert tier 0.0 GiB (48 of 48 experts per layer) loaded in 0.0 s
+basalt test: VRAM expert tier seed: 24 of 24 copy slots filled from the 48 experts a layer held in RAM
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+basalt test: TIER final: 1600 lookups: 25.5% VRAM, 0.0% second card, 26.5% bus copy, 48.0% CPU (file 0.0%); promoted 0, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt: expert pool: comparison unfinished at shutdown (0 of 1152 CPU decode batches)
+expert_tier_test: ok

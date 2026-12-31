@@ -1,0 +1,10 @@
+solo: 320 tokens; 8 batch runs
+GREEDY DIFFERS: conv alone in slot 0, token 55: solo [5706, 1032, 1051, 1413, 1438] batch [8237, 21307, 1413, 1438, 25757]
+GREEDY DIFFERS: prose alone in slot 0, token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+GREEDY DIFFERS: conv alone in slot 1, token 41: solo [214875, 1044, 2633, 10422, 1046] batch [6518, 15154, 89570, 12957, 1046]
+GREEDY DIFFERS: prose alone in slot 1, token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+GREEDY DIFFERS: conv together (conv@0 prose@1), token 28: solo [8745, 5530, 12003, 1046, 80727] batch [8401, 1046, 1427, 101073, 64009]
+GREEDY DIFFERS: prose together (conv@0 prose@1), token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+GREEDY DIFFERS: conv together (conv@1 prose@0), token 38: solo [1819, 4405, 1044, 214875, 1044] batch [6518, 15154, 89570, 12957, 1427]
+GREEDY DIFFERS: prose together (conv@1 prose@0), token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+8 of 8 batch runs differ from solo

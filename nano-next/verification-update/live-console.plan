@@ -1,0 +1,25 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: peer plan rows=1 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: peer window rows=3 ms=6.627/7.852/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=7.458/6.924/0.000 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=2 ms=5.669/5.557/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=7.239/7.218/6.802 plain=0 routed=0 dense=0
+basalt mistral5: peer window rows=3 ms=7.524/7.389/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=5.500/5.545/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=6.222/6.297/6.654 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=6.495/6.630/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=1 ms=5.101/5.208/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=8.597/7.832/0.000 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=4 ms=7.423/7.156/6.654 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=5.637/5.805/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=6.111/6.157/6.398 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=3 ms=6.219/6.012/6.398 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=4 ms=7.046/6.716/6.654 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=3 ms=6.116/6.216/6.398 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=2 ms=5.649/5.685/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=7.676/7.352/6.654 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=3 ms=6.518/6.951/6.398 plain=4608 routed=4096 dense=1

@@ -1,0 +1,12 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: peer plan rows=1 plain=4096 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: peer window rows=2 ms=6.452/6.409/6.792 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=2 ms=8.681/7.365/0.000 plain=4608 routed=2560 dense=1
+basalt mistral5: peer window rows=3 ms=10.433/10.590/0.000 plain=4608 routed=4608 dense=1
+basalt mistral5: peer window rows=3 ms=7.493/7.727/0.000 plain=4608 routed=4608 dense=1
+basalt mistral5: peer window rows=4 ms=16.868/16.913/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=8.905/8.555/0.000 plain=4608 routed=4096 dense=1
