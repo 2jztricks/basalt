@@ -130,9 +130,21 @@ float* PromptPath::joined_updates(int rows) const {
 // next token is known, the conversation at pos0 + rows.
 bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows, int64_t pos0, bool& windows, std::string& err,
                            const model::PrefillCallbacks& callbacks, int progress_base, const model::PrefillRequest* request,
-                           const model::PrefillImageSpan* images, int n_images, const model::PrefillTextSpan* text) {
+                           const model::PrefillImageSpan* images, int n_images, const model::PrefillTextSpan* text, int read_tokens) {
     const int E = g_.n_embd;
     const bool grouped = images && n_images > 0;
+    // Native vision passes encoder embeddings, never token IDs. Keep this
+    // session-local so every return (including a cancelled pass) restores text.
+    if (int(embeds != nullptr) + int(tokens != nullptr) + int(grouped) != 1 || (grouped && text)) {
+        err = "Nano picture and text inputs must be separate";
+        return false;
+    }
+    struct ImageScope {
+        bool& active;
+        bool saved;
+        ~ImageScope() { active = saved; }
+    } scope{image_embeddings_, image_embeddings_};
+    image_embeddings_ = embeds != nullptr || grouped;
     const bool tail = !grouped && rows <= chunk_from();
     const bool small = !grouped && tokens && !embeds && rows <= ShortStaging::limit &&
         (pos0 + rows <= PromptPath::kMaxChunk ||
@@ -151,9 +163,17 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
                            m_.slots() == 1 && !m_.adapters() && !m_.tp2() && !m_.batch_rows() &&
                            m_.context() == (1 << 20) && m_.kv_fmt() == KvFmt::Int8 &&
                            m_.tier() && m_.tier()->peers().empty() && !m_.tier()->spill().experts;
-        const bool full = request && tokens && !embeds && w_.R == kSoloRows && rows >= kSoloRows &&
+        const bool full = request && tokens && !embeds && m_.slots() == 1 && w_.R == kSoloRows && rows >= kSoloRows &&
                           ((request->adaptive_copies && pos0 + kSoloRows <= 262144) || later);
-        rows = full ? kSoloRows : std::min(kRows, rows);
+        bool wide = full;
+#if defined(BASALT_NANO_R86) && defined(BASALT_G2_WIDE_FALLBACK) && BASALT_G2_WIDE_FALLBACK
+        // Only a prior failed staged read supplies a two-slot request here.
+        // Leave the short tail, canonical grid edges and score buckets intact.
+        if (windows && !tail && request && shared_lookup() && tokens && !embeds &&
+            rows >= kSoloRows && pos0 % kSoloRows == 0 && !grouped && !text)
+            wide = true;
+#endif
+        rows = wide ? kSoloRows : std::min(kRows, rows);
         if (embeds && cudaMemcpyAsync(w_.hn, embeds, (size_t) rows * E * 4, cudaMemcpyHostToDevice, stream_) != cudaSuccess) {
             err = "cannot copy the picture's rows";
             return false;
@@ -333,6 +353,12 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
         if (grouped) return text_stream(s) ? text->tokens : nullptr;
         return tokens ? tokens + (size_t) s * R : nullptr;
     };
+    // The block drafter's context of the pass: its last rows, tapped chunk by chunk.
+    Dflash* const df = grouped ? nullptr : m_.dflash();
+    const auto taps_of = [&](int s) {
+        const TapSpan t = tap_span(s * R, n_of(s), rows, df ? df->prompt_rows() : 0);
+        return Taps{t.rows ? df->prompt_taps() + (size_t) t.to * df->tap_ld() : nullptr, t.row0, t.rows};
+    };
     try {
         for (int s = 0; s < S; ++s) {
             select(s);
@@ -355,7 +381,20 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
         const bool last = request && tokens && !embeds &&
             PromptRefill::final_pass(rows, pos0 + rows - request->pos, request->n_tokens, request->total_tokens,
                                      request->more, request->rows_after, request->next_n, chunk_from());
-        prompt_->start(stream_, single_text ? rows : 0, last);
+        // The two-slot path does not pass a solo request. Use the new text length, independent of the cached prefix.
+        const bool peer_text = S == 1 && tokens && !embeds && !grouped && offered == rows &&
+                               read_tokens >= 300 && read_tokens <= 2500 && rows >= 300;
+        // Preserve the grid, tails and any reduction of this pass by the memory planner.
+        // Size the scratch for its largest chunk. hold() marks every chunk except the last.
+        // Past about 14,000 tokens the returned FP32 rows cost more than the second link saves.
+        static const int64_t read_limit = [] {
+            const char* text = std::getenv("NS_PEER_READ_MAX");
+            const long v = text ? std::strtol(text, nullptr, 10) : 14000;
+            return (int64_t) std::clamp(v, 2501L, 32768L);
+        }();
+        const bool pipe_text = tokens && !embeds && !grouped && S > 0 && read_tokens > 2500 &&
+                               read_tokens <= read_limit && n_of(S - 1) > kRows;
+        prompt_->start(stream_, single_text ? rows : 0, last, peer_text ? rows : 0, pipe_text ? n_of(0) : 0);
         // The next block starts after every chunk of the previous block. Count it once,
         // when the stream gets there, rather than when the host enqueues the work.
         const size_t blocks = m_.blocks().size();
@@ -375,6 +414,7 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
         if (!grouped) prompt_->set_kv_pass(pos0 + rows);
         if (S == 1) {
             prompt_->set_kv_chunk(pos0 + rows);
+            taps_ = taps_of(0);
             body(w, rows, 0, keys_of(pos0 + rows - 1), false, -1, 0, pos0 + rows, cuts(0), progress);
         }
         // The paired pass reserves the second half of the spare area for
@@ -404,6 +444,7 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
                 const bool repeat_gdp = s && w.prompt_rows(n_of(s - 1));
                 PromptUpdates updates(w, joined, extra_updates, s);
                 PromptWrite* const carry = joined || extra_updates ? pending + s : nullptr;
+                taps_ = taps_of(s);
                 body(w, n_of(s), 0, keys_of(at(s) + n_of(s) - 1), false, bi, 0, at(s) + n_of(s), cuts(s), {},
                      repeat_gdp, carry, extra_updates != nullptr);
                 if (whole && s == view.chunk) {
@@ -439,6 +480,7 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
                 const PromptWrite last = extra_updates ? pending[s] : PromptWrite{};
                 stream_step(w.streams, last.u, last.u2, last.write, last.retain,
                             g_.max_forget, &read, 1, g_.rms_eps, n, E, stream_);
+                tap(taps_of(s), (int) g_.pattern.size(), w.hn);
             }
             if (!m_.mtp()) continue;
             // Each saved suffix will supply its own first token on restore.
@@ -460,6 +502,10 @@ bool Session::prefill_step(const int32_t* tokens, const float* embeds, int& rows
             if (n > 1 && !mtp_history(w, p0, n - 1, next.data() + 1, w.hn, err)) return false;
             cudaMemcpyAsync(h_last_, w.hn + (size_t) (n - 1) * E, (size_t) E * 4, cudaMemcpyDeviceToDevice, stream_);
             mtp_next_ = p0 + n - 1;
+        }
+        if (df && !stopped) {
+            const int kept = std::min(rows, df->prompt_rows());
+            if (!df->commit(dfs_, df->prompt_taps(), kept, pos0 + rows - kept, stream_, err)) return false;
         }
         if (offset && cudaMemsetAsync(cells_ + offset, 0, (size_t) owned * bytes, stream_) != cudaSuccess) {
             err = "clearing the prompt streams";
@@ -666,7 +712,22 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
         if (alone) n = prompt_lookahead(m_.prompt_peer_windows() ? bulk : left, PromptPath::kMaxChunk, true);
         if (t0 > 0 && !settle(at, err)) return {model::Status::Error, "mistral5: " + err};
         if (progress_plan && !m_.experts()->advance_prompt(err)) return {model::Status::Error, "mistral5: " + err};
-        if (!prefill_step(r.tokens + t0, nullptr, n, at, windows, err, r, t0, alone && segs_.empty() ? &r : nullptr))
+        const model::PrefillRequest* step_request = alone && segs_.empty() ? &r : nullptr;
+#if defined(BASALT_NANO_R86) && defined(BASALT_G2_WIDE_FALLBACK) && BASALT_G2_WIDE_FALLBACK
+        // At every grid edge windows is cleared above. Pass request metadata
+        // only after begin() selected fallback, never into staged planning.
+        if (windows && t0 > 0 && r.pos % kGridRows == 0 && shared_lookup() &&
+            !r.others && !r.beside && !r.between && !r.n_images && !r.images &&
+            !r.captures && !r.checkpoint && !r.plain && !r.adaptive_copies && !r.chunk_rows &&
+            segs_.empty() && !shared_end_ && !m_.tp2() && !m_.adapters() && !m_.kv_host_vmm() &&
+            m_.flags().gpus.mode == program::GpuMode::Peer && m_.flags().gpus.cards.size() == 2 &&
+            !m_.flags().reproducible && m_.kv_fmt() == KvFmt::Int8 && m_.context() == (1 << 20) &&
+            r.total_tokens >= r.n_tokens && r.pos + r.total_tokens >= 3 * (1 << 18) &&
+            r.pos + r.total_tokens <= backed_ && r.n_tokens >= kGridRows)
+            step_request = &r;
+#endif
+        const int read_tokens = r.n_images || r.images ? 0 : std::max(r.n_tokens, r.total_tokens);
+        if (!prefill_step(r.tokens + t0, nullptr, n, at, windows, err, r, t0, step_request, nullptr, 0, nullptr, read_tokens))
             return {model::Status::Error, "mistral5: " + err};
         if (n == 0) break;   // a stop inside the pass: its rows are not in
         if (plain && !r.pos && r.plain->state) {
@@ -713,7 +774,9 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
             running_view(st);
             if (!r.checkpoint(win_pos_, st, err)) return {model::Status::Error, "mistral5: " + err};
         }
-        if (r.progress && (n > kRows || t0 % (64 * kRows) == 0 || t0 == r.n_tokens)) {
+        // A wide fallback is still a window. Keep the 1024-row progress fence.
+        const bool pass_progress = n > kRows && !(windows && step_request && shared_lookup());
+        if (r.progress && (pass_progress || t0 % (64 * kRows) == 0 || t0 == r.n_tokens)) {
             if (const cudaError_t e = cudaStreamSynchronize(stream_); e != cudaSuccess) {
                 head_rows_ = 0;
                 return {model::Status::Error, "mistral5: the prompt failed before reporting progress: " + core::cuda_error_text(e)};
@@ -722,6 +785,10 @@ model::Result Session::prefill_chunk(const model::PrefillRequest& r) {
         }
     }
     head_rows_ = 0;
+    if (win_rows_ > 0) {   // the last window's rows are all kept: into the drafter's rings before another slot's window
+        Session* self = this;
+        if (!dflash_keep(&self, &win_rows_, 1, err)) return {model::Status::Error, "mistral5: " + err};
+    }
     if (const cudaError_t e = cudaStreamSynchronize(stream_); e != cudaSuccess)
         return {model::Status::Error, "mistral5: the prompt failed at the final sync: " + core::cuda_error_text(e)};
     if (m_.experts()->failed(err)) return {model::Status::Error, err};

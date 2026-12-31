@@ -949,19 +949,27 @@ void vscore_dispatch(const void* proxy, const void* x_q8_1, float* y, int n_out,
 template <int N_IN>
 void vrescore_launch(const void* weights, const void* x_q8_1, float* y, int n_out, int64_t ld_y, int ncols,
                      const VScratch* vs, const int* col_from, cudaStream_t s) {
+    const int sms = sm_count();
     if constexpr (N_IN == 3072) {
-        if (n_out == 262144 && ld_y == n_out && !col_from && ncols >= 2 && ncols <= 4 && sm_count() == 170) {
+        // Distribute short contiguous runs across four blocks per SM. The grid must match the stripe stride.
+        if (n_out == 262144 && ld_y == n_out && !col_from && ncols >= 2 && ncols <= 4 && sms == 84) {
+            constexpr int blocks = 4 * 84;
+            launch_pdl(mx_vrescore_striped<blocks, 4>, dim3(blocks), dim3(VRESCORE), 0, s,
+                       (const uint8_t*) weights, (const uint32_t*) x_q8_1, y, ncols, vs);
+            return;
+        }
+        if (n_out == 262144 && ld_y == n_out && !col_from && ncols >= 2 && ncols <= 4 && sms == 170) {
             launch_pdl(mx_vrescore_striped<680, 4>, dim3(680), dim3(VRESCORE), 0, s,
                        (const uint8_t*) weights, (const uint32_t*) x_q8_1, y, ncols, vs);
             return;
         }
-        if (n_out == 262144 && ld_y == n_out && !col_from && ncols >= 16 && ncols <= 32 && sm_count() == 170) {
+        if (n_out == 262144 && ld_y == n_out && !col_from && ncols >= 16 && ncols <= 32 && sms == 170) {
             launch_pdl(mx_vrescore_striped<170, 8, 8>, dim3(170, (ncols + 7) / 8), dim3(VRESCORE), 0, s,
                        (const uint8_t*) weights, (const uint32_t*) x_q8_1, y, ncols, vs);
             return;
         }
     }
-    launch_pdl(mx_vrescore_kernel<N_IN>, dim3((unsigned) (2 * sm_count())), dim3(VRESCORE), 0, s,
+    launch_pdl(mx_vrescore_kernel<N_IN>, dim3((unsigned) (2 * sms)), dim3(VRESCORE), 0, s,
                (const uint8_t*) weights, (const uint32_t*) x_q8_1, y, n_out, ncols, vs, col_from, ld_y);
 }
 

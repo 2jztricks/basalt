@@ -516,7 +516,20 @@ bool Runtime::batch_round() {
         return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     };
     const int batch_cap = slot_session(act[0]).batch_rows();
-    if (batch_cap <= 0) {
+    // Borrow the single-window path for one round only. Check every slot
+    // after draining split work and before grouping or pricing draft rows.
+    const int solo_rows = [&] {
+        if (!lone_round || bs.size() <= 1 || o.gpus.mode != GpuMode::Peer || !lookup_prompt_rows ||
+            !only_decoder(bs, act[0], request_active || admit_hold)) return 0;
+        const int b = act[0];
+        const auto& sl = bs[(size_t) b];
+        const auto& sp = slot_sampling[(size_t) b];
+        if (any_reading || sl.gate || !sl.sfx || !sp.greedy || sp.think_temperature > 0.f ||
+            (sl.guard && sl.guard->on()) || sl.script_guard.on || sl.lp_top >= 0 ||
+            !sl.imgs.empty() || !sl.bias.empty() || sl.active_adapter()) return 0;
+        return peer_lookup_rows(slot_session(b));
+    }();
+    if (batch_cap <= 0 || solo_rows > 0) {
         if (act.size() >= 2 && !any_reading && all_act_pipe_ok()) {
             if (!split_pipe_) split_pipe_.reset(new SplitPipe());
             std::vector<int> sa{act[0]}, sb{act[1]};
@@ -552,9 +565,11 @@ bool Runtime::batch_round() {
         for (const int b : act) {
             SlotWin w;   // each slot's own record: a window's marks (its emit, its reading) are not the next slot's
             w.round0 = Clock::now();
-            slot_window_begin(b, w, 1 << 20);
+            w.solo_lookup = solo_rows > 0;
+            slot_window_begin(b, w, solo_rows > 0 ? solo_rows : 1 << 20);
             if (const auto r = back_window(slot_session(b), w, [&](int limit) { slot_window_begin(b, w, limit); }); !r.ok())
                 return failed(r.message);
+            if (solo_rows > 0) last_round_rows = w.T;
             stats_lookups_begin();
             basalt::core::WindowParts wp0{}, wp1{};
             w.have_parts = slot_session(b).window_parts(wp0);

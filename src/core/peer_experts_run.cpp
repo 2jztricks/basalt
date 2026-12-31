@@ -1,3 +1,7 @@
+#ifdef BASALT_NANO_R86
+#include <cstdio>
+extern thread_local int ns_peer_mask;
+#endif  // BASALT_NANO_R86
 // src/core/peer_experts_run.cpp - peer experts: planning, launching and the fetched-expert path.
 #include "peer_experts_internal.hpp"
 #include "basalt/core/gpu_mem_info.hpp"
@@ -319,6 +323,15 @@ bool PeerExperts::preload_kernels(std::string& err) {
     return ck(cudaStreamSynchronize(s), "peer kernel preload", err);
 }
 
+bool PeerExperts::map_activations(const float* x, std::string& err) {
+    if (x == x_host_) return true;
+    void* device = nullptr;
+    if (!ck(cudaHostGetDevicePointer(&device, const_cast<float*>(x), 0), "mapped activations", err)) return false;
+    x_map_ = static_cast<const float*>(device);
+    x_host_ = x;
+    return true;
+}
+
 bool PeerExperts::arm(const kernels::NativeExpertLayout& L, const float* x, int64_t n_tok, int64_t k, int64_t grid_groups,
                       std::string& err) {
     if (armed_ && !raise(0, nullptr, nullptr, err)) return false;
@@ -330,10 +343,7 @@ bool PeerExperts::arm(const kernels::NativeExpertLayout& L, const float* x, int6
     if (cap <= 0 || cap > g_cap) { err = "peer experts: window too large"; return false; }
     On on(device_);
     const cudaStream_t s = stream_;
-    if (x != x_host_) {
-        if (!ck(cudaHostGetDevicePointer((void**) &x_map_, const_cast<float*>(x), 0), "mapped activations", err)) return false;
-        x_host_ = x;
-    }
+    if (!map_activations(x, err)) return false;
     const bool stq = is_exl3_family(L.gu_type) || (L.gu_type <= 0 && has_stq_layers_);
     if (stq) {
         if (L.gelu) {
@@ -647,7 +657,7 @@ bool PeerExperts::add_adapters(const kernels::NativeExpertLayout& L, bool tile, 
 }
 
 bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout& L, const float* x, const int32_t* ids,
-                                int64_t n_tok, int64_t k, const int32_t* kind, std::string& err, float* out) {
+                                int64_t n_tok, int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input) {
     const bool direct = out != nullptr;
     launched_direct_ = false;
     launched_rows_ = 0;
@@ -657,7 +667,7 @@ bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout
     launched_rows_ = rows;
     On on(device_);
     const cudaStream_t s = stream_;
-    // direct: x is the verifier's pinned (portable) doorbell row block - copied from where it is
+    // Direct callers keep the pinned rows alive until the share finishes.
     if (!direct) std::memcpy(h_x_, x, (size_t) (n_tok * n_embd_) * sizeof(float));
     if (is_exl3_family(L.gu_type) || (L.gu_type <= 0 && is_stq_layer(layer))) {
         armed_L_ = L;
@@ -674,22 +684,59 @@ bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout
                   "results", err);
     }
     const Meta dm(d_meta_, n_tok * k);
-    if (!ck(cudaMemcpyAsync(d_x_, direct ? x : h_x_, (size_t) (n_tok * n_embd_) * sizeof(float), cudaMemcpyHostToDevice, s), "input", err) ||
-        !ck(cudaMemcpyAsync(d_meta_, h_meta_, dm.base_words * sizeof(uint32_t), cudaMemcpyHostToDevice, s), "plan", err))
-        return false;
-    if (tile_layer(L)) {
+    const bool tile = tile_layer(L);
+#ifdef BASALT_NANO_R86
+    const bool pipe=ns_peer_mask && direct && !adapters_.tokens && L.gu_type==39 && L.d_type==39 && L.down_sectors && n_embd_==768 && n_ff_==4096;
+    if (ns_peer_mask && !pipe) {err="unsupported peer pipe";return false;}
+    const bool packed=pipe&&(ns_peer_mask&1);
+    const bool compact=pipe&&(ns_peer_mask&2);
+    const size_t offset=(dm.base_words*sizeof(uint32_t)+127)&~size_t(127);
+    const size_t size=offset+n_tok*864;
+    if(pipe){
+        static thread_local bool seen=false;
+        if(!seen) {std::fprintf(stderr,"NS peer shared=%d coalesced=%d\n",int(packed),int(compact));seen=true;}
+    }
+    if(packed) {
+        if(size>kMetaBytes) {err="peer plan capacity";return false;}
+        // x and its Q8 copy are published by the 5080 before the release signal.
+        auto* raw=reinterpret_cast<unsigned char*>(h_meta_)+offset;
+        std::memcpy(raw,x+n_tok*n_embd_,n_tok*864);
+        if(!ck(cudaMemcpyAsync(d_meta_,h_meta_,size,cudaMemcpyHostToDevice,s),"plan + q8",err))return false;
+    } else
+#endif  // BASALT_NANO_R86
+    if (mapped_input && direct && meta_map_ && !tile && !adapters_.tokens) {
+        if (!map_activations(x, err)) return false;
+        // Publish the completed plan before the peer reads it alongside the input rows.
+        std::atomic_thread_fence(std::memory_order_release);
+        basalt::kernels::quantize_q8_1_rows_copy(x_map_, n_tok, n_embd_, d_q8_, meta_map_, d_meta_, dm.base_words, s, lead_fm_);
+    } else {
+        const size_t bytes = (size_t) (n_tok * n_embd_) * sizeof(float);
+        if (!ck(cudaMemcpyAsync(d_x_, direct ? x : h_x_, bytes, cudaMemcpyHostToDevice, s), "input", err) ||
+            !ck(cudaMemcpyAsync(d_meta_, h_meta_, dm.base_words * sizeof(uint32_t), cudaMemcpyHostToDevice, s), "plan", err))
+            return false;
+        if (!tile) basalt::kernels::quantize_q8_1_rows(d_x_, n_tok, n_embd_, d_q8_, s, lead_fm_);
+    }
+    if (tile) {
         basalt::kernels::PdlScope peer_plain(false);
         basalt::kernels::moe::rows_xh(L, d_x_, (int) n_tok, (uint16_t*) d_q8_, nullptr, nullptr, 0, s);
         tile_experts(L, (int) n_expert_, dm, rows, d_q8_, d_scratch_, d_out_, s);
         if (!add_adapters(L, true, d_meta_, n_tok * k, ids, k, rows, err)) return false;
     } else {
-        basalt::kernels::quantize_q8_1_rows(d_x_, n_tok, n_embd_, d_q8_, s, lead_fm_);
         const bool dep_prev = basalt::kernels::native_grouped_set_dependents(false);
+#ifdef BASALT_NANO_R86
+        basalt::kernels::native_expert_grouped(L, dm.ptr, dm.start, dm.count, compact?dm.out_row:dm.dst, dm.tok, groups, rows,
+                                               packed?static_cast<void*>(static_cast<unsigned char*>(d_meta_)+offset):d_q8_,
+                                               d_scratch_, compact?out:d_out_, s);
+#else
         basalt::kernels::native_expert_grouped(L, dm.ptr, dm.start, dm.count, dm.dst, dm.tok, groups, rows, d_q8_,
                                                d_scratch_, d_out_, s);
+#endif  // BASALT_NANO_R86
         basalt::kernels::native_grouped_set_dependents(dep_prev);
         if (!add_adapters(L, false, d_meta_, n_tok * k, ids, k, rows, err)) return false;
     }
+#ifdef BASALT_NANO_R86
+    if(compact){launched_direct_=true;return true;}
+#endif  // BASALT_NANO_R86
     if (direct) {   // the rows straight into the host `out` (zero-copy, coalesced float4 writes)
         try {
             basalt::kernels::scatter_rows_f32(d_out_, out, dm.out_row, rows, n_embd_, s);

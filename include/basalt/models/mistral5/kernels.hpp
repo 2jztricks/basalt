@@ -276,6 +276,10 @@ void gdp_conv_prep_segs(const float* proj, int64_t ld, const float* w, int rows,
 void copy_rows_to_ptrs(const float* src, float* const* dsts, int rows, int width, void* stream);
 /// gdp_scan of each segment's records from its kept state into its window's state, its rows' outputs into out at row0.
 void gdp_scan_segs(int64_t ld_ab, const GdpShape& s, float* out, const GdpSeg* segs, int nseg, const GdpOff& off, void* stream);
+/// Nano 2..4 row GDP window. Optional mapped FP32 suffix of n columns. Only next and replay tapes advance.
+void gdp_decode_mega(const float* proj, const float* remote, int n, const float* conv_w, const float* history,
+                     float* ab, const float* a_log, const float* dt_bias, const float* state, float* next,
+                     float* conv, float* in, const float* norm, float eps, int rows, void* codes, void* stream);
 enum class GdpCodes { Q8_1, MXFP8 };
 /// y[r][h] = rms(x[r][h] * silu(gate[r][h])) * w[h] per head of kGdpV values (the gated group norm, eps); gate rows `ld`
 /// apart. Write y as q8_1 blocks or MXFP8 planes in `codes`, and optionally the unrounded floats in `y`.

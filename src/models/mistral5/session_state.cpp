@@ -642,6 +642,7 @@ model::Result Session::running_restored(int64_t pos, const uint8_t* head) {
     div_win_ = div_ready_ = false;
     mtp_exact_ = -1;
     mtp_next_ = m_.mtp() && pos > 0 ? pos - 1 : 0;
+    dfs_.reset(pos);   // its rings may hold another conversation's rows, and no state keeps them
     head_rows_ = 0;
     head_full_ = true;
     stale_ = false;
@@ -820,6 +821,7 @@ model::Result Session::restore_cells(const std::vector<core::ConversationKv>& kv
 
 model::Result Session::restore_checkpoint_cells(const std::vector<core::ConversationKv>& kv, int64_t positions,
                                                 int64_t through) {
+    if (shared_lookup()) ds_.cached_anchor.clear();
     if (through != positions &&
         (through <= 0 || through >= positions || !document_checkpoints() || !kv_layers_.empty() || kv.size() != 1 ||
          (kv[0].format != kCellFormat && kv[0].format != kHostBranch) ||
@@ -936,6 +938,7 @@ bool Session::can_copy_cells_from(const model::ModelSession& from, int64_t posit
 }
 
 model::Result Session::copy_cells_from(model::ModelSession& from, int64_t positions) {
+    if (shared_lookup()) ds_.cached_anchor.clear();
     if (!can_copy_cells_from(from, positions))
         return {model::Status::NotImplemented, "mistral5: incompatible positional caches"};
     const auto& src = static_cast<const Session&>(from);

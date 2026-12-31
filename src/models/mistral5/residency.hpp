@@ -156,14 +156,21 @@ inline uint64_t single_window_graph_key(int64_t keys, bool all_on_card, int head
 
 inline int64_t single_window_graph_keys(uint64_t key) { return (int64_t) (key >> 18); }
 
+constexpr size_t choice_log_offset(int layer, int targets, size_t stride, size_t capacity) {
+    return (size_t) layer * (layer < targets ? stride : capacity);
+}
+
+// Preserve the existing key layout for Wide. Position buckets fit in 32 bits.
+constexpr uint64_t kDraftRamAllBit = uint64_t{1} << 63;
 // Two four-bit step bounds plus collection, step-zero RAM and host hand-off bits.
 constexpr int kDraftGraphSuffixBits = 11;
-inline uint64_t draft_graph_key(int64_t keys, bool collect, int first, int n, bool ram, bool off_card) {
-    return ((uint64_t) keys << kDraftGraphSuffixBits) | ((uint64_t) off_card << 10) | ((uint64_t) ram << 9) |
+inline uint64_t draft_graph_key(int64_t keys, bool collect, int first, int n, bool ram, bool off_card, bool all_steps = false) {
+    return (all_steps ? kDraftRamAllBit : 0) | ((uint64_t) keys << kDraftGraphSuffixBits) |
+           ((uint64_t) off_card << 10) | ((uint64_t) ram << 9) |
            ((uint64_t) collect << 8) | ((uint64_t) first << 4) | (uint64_t) n;
 }
 
-inline int64_t draft_graph_keys(uint64_t key) { return (int64_t) (key >> kDraftGraphSuffixBits); }
+inline int64_t draft_graph_keys(uint64_t key) { return (int64_t) ((key & ~kDraftRamAllBit) >> kDraftGraphSuffixBits); }
 
 inline void append_batch_graph_key(std::vector<uint64_t>& key, bool any_head, bool all_on_card) {
     key.push_back(any_head ? 1u : 0u);

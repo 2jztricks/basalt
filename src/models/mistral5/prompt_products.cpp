@@ -154,6 +154,7 @@ void PromptPath::route(const uint16_t* x_hi, const uint16_t* x_lo, int rows, con
 void PromptPath::latent(int l, const float* lat, const int32_t* ids, int rows, cudaStream_t st) {
     const int LT = m_.geo().n_latent;
     mx::quantize_tokens(lat, rows, LT, LT, xq_lat_, st);
+    if (read_) return launch_peer_read(l, ids, rows, st);
     // Start transfers before the mixer as usual. Its fork event publishes
     // the sorted indices, split plan and ready prefix to the side stream.
     if (selective_rows_) {
@@ -177,22 +178,27 @@ void PromptPath::experts(int l, const int32_t* ids, int rows, float* out, cudaSt
     const Geometry& g = m_.geo();
     const int NE = g.n_expert;
     if (routed_) return experts_routed(l, w_->lat, ids, rows, out, st);
-    if (selective_rows_) {
-        if (l != pending_ || rows != selective_rows_) throw std::runtime_error("wrong ready expert group");
-        run_group(l, rows, out, eb_.split_plan, ready_blocks_, st);
-        return;
-    } else if (staging_) {
-        require_stage(cudaStreamWaitEvent(st, copied_[l % banks_], 0));
+    if (pipelined_read()) {
+        run_peer_batches(l, rows, out, st, false);
+    } else {
+        if (read_) ids = read_->local;
+        if (selective_rows_) {
+            if (l != pending_ || rows != selective_rows_) throw std::runtime_error("wrong ready expert group");
+            run_group(l, rows, out, eb_.split_plan, ready_blocks_, st);
+            return;
+        } else if (staging_) {
+            require_stage(cudaStreamWaitEvent(st, copied_[l % banks_], 0));
+        }
+        expert_products(g, eb_, reinterpret_cast<const unsigned long long*>(up_ptrs_ + (size_t) l * NE),
+                        reinterpret_cast<const unsigned long long*>(dn_ptrs_ + (size_t) l * NE), xq_lat_, rows, ids, rows,
+                        (int64_t) rows * g.n_used, out, st, m_.tier()->fmt(l).sparse_down, m_.tier()->fmt(l).down_sectors);
     }
-    expert_products(g, eb_, reinterpret_cast<const unsigned long long*>(up_ptrs_ + (size_t) l * NE),
-                    reinterpret_cast<const unsigned long long*>(dn_ptrs_ + (size_t) l * NE), xq_lat_, rows, ids, rows,
-                    (int64_t) rows * g.n_used, out, st, m_.tier()->fmt(l).sparse_down, m_.tier()->fmt(l).down_sectors);
     if (l == 0) pass_rows_ += rows;
     if (staging_ && !hold_ && l + 1 == g.n_moe && pass_timed_ && cudaEventRecord(pass_ev_[1], st) == cudaSuccess)
         timed_rows_ = pass_rows_;
     if (staging_ && !hold_) {   // only the last chunk releases the layer's staging
         require_stage(cudaEventRecord(done_[l % banks_], st));
-        if (l + stage_ahead_ < g.n_moe) issue(l + stage_ahead_, st);
+        if (!read_ && l + stage_ahead_ < g.n_moe) issue(l + stage_ahead_, st);
         else if (refill_last_ && l + banks_ == g.n_moe) refill_draft();
     }
 }
@@ -209,6 +215,7 @@ void PromptPath::run_group(int l, int rows, float* out, int32_t* plan, int block
 }
 
 void PromptPath::finish_experts(int l, int rows, float* out, cudaStream_t st) {
+    if (read_) return join_peer_read(l, rows, out, st);
     if (routed_) return cpu_merge(out, st);
     if (!selective_rows_) return;
     if (l != pending_ || rows != selective_rows_) throw std::runtime_error("wrong pending expert group");

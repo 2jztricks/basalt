@@ -3,8 +3,13 @@
 #include "basalt/spec/suffix_drafter.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
+#include <stdexcept>
 
 namespace basalt::spec {
+extern thread_local float ns_prob[3], ns_orig[3];
+extern thread_local int ns_prob_n, ns_prob_mode;
 namespace {
 
 // The shape of a round's cost by window size, relative to one token, used only below the smallest measured size or
@@ -60,6 +65,30 @@ DraftPolicy::DraftPolicy(int max_t, double margin, bool timed, double off_card_s
         const double res = 1.0 + kResidentRow * (double) (t - 1);
         shape_[t] = (1.0 - w) * res + w * kShape[t];
     }
+#ifdef BASALT_NANO_R86
+    // Opt-in cost curve. Only the scheduler loses wall-clock feedback. Expert
+    // migration, sampling, cache format and all target kernels remain enabled.
+    if(const char* config=std::getenv("NS_DRAFT_MARGINAL")){
+        char* end=nullptr;
+        const long milli=std::strtol(config,&end,10);
+        if(!end || end==config || *end || milli<0 || milli>500)throw std::runtime_error("NS_DRAFT_MARGINAL invalid");
+        if(milli){
+            timed_=false;
+            stabilize_width_=false;
+            const double price=double(milli)/1000.;
+            // Rows past the split's four. The default keeps Wide's price.
+            long tail=225;
+            if(const char* text=std::getenv("NS_DRAFT_TAIL")){
+                char* stop=nullptr;
+                tail=std::strtol(text,&stop,10);
+                if(!stop || stop==text || *stop || tail<0 || tail>500)throw std::runtime_error("NS_DRAFT_TAIL invalid");
+            }
+            for(int t=1;t<=kMaxT;++t)
+                shape_[t]=1.+price*(std::min(t,4)-1)+double(tail)/1000.*std::max(t-4,0);
+        }
+        std::fprintf(stderr,"NS_PRICE milli=%ld timed=%d\n",milli,int(timed_));
+    }
+#endif
 }
 
 int DraftPolicy::bucket(int match) {
@@ -129,6 +158,12 @@ double DraftPolicy::base_from(int t, bool lately) const {
 
 double DraftPolicy::cost_ms(int t) const {
     t = std::clamp(t, 1, kMaxT);
+#ifdef BASALT_NANO_R86
+    static const bool fixed=[](){
+        const char* p=std::getenv("NS_DRAFT_MARGINAL");return p && std::atoi(p)>0;
+    }();
+    if(fixed)return shape_[t];
+#endif
     return (scale_ > 0 ? scale_ : 1.0) * base(t);       // before any round: the prior shape
 }
 
@@ -211,6 +246,27 @@ double DraftPolicy::neural_rate(int t, double expected) const {
 
 int DraftPolicy::window(const float* chance, int n, bool causal) const {
     const int most = std::clamp(n + 1, 1, max_t_);
+    bool alt = n>0 && n<=3 && ns_prob_n==n && ns_prob_mode>0;
+    for(int i=0;alt && i<n;++i)alt=(chance[i]==ns_orig[i]);
+    if(alt){
+        static thread_local unsigned hits=0;
+        if(++hits==1 || hits%500==0)
+            std::fprintf(stderr,"NS_ONCE alt=%d calls=%u\n",ns_prob_mode,hits);
+    }
+    const auto estimate=[&](int i){return alt ? double(ns_prob[i]) : chance_rate(chance[i]);};
+    if(alt && ns_prob_mode==2) {
+        // Median verifier latencies from 8 disjoint fresh requests (R26).
+        // Price verification time in tokens at the training rate of ~0.24 per ms.
+        constexpr double cost[]={0.,5.500,5.756,6.239,7.112};
+        double net=0.,all=1.,best=0.;
+        int width=1;
+        for(int t=2;t<=most;++t) {
+            all*=estimate(t-2);
+            net+=all-0.24*(cost[t]-cost[t-1]);
+            if(net>best){best=net;width=t;}
+        }
+        return width;
+    }
     double e = 1.0, all = 1.0, best = neural_rate(1, 1.0);
     int best_t = 1;
     if (causal) {
@@ -229,7 +285,7 @@ int DraftPolicy::window(const float* chance, int n, bool causal) const {
         return best_t;
     }
     for (int t = 2; t <= most; ++t) {
-        all *= chance_rate(chance[t - 2]);
+        all *= estimate(t-2);
         e += all;
         const double r = neural_rate(t, e);
         if (r > best) { best = r; best_t = t; }
@@ -238,7 +294,7 @@ int DraftPolicy::window(const float* chance, int n, bool causal) const {
     // likely accepted, so a guessed or stale cost cannot keep the window from ever growing
     if (best_t < most && unmeasured(best_t + 1)) {
         double joint = 1.0;
-        for (int i = 0; i < best_t; ++i) joint *= chance_rate(chance[i]);
+        for (int i = 0; i < best_t; ++i) joint *= estimate(i);
         if (joint >= kProbeChance) ++best_t;
     }
     return best_t;

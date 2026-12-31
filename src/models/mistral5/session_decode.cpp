@@ -21,6 +21,7 @@ namespace basalt::models::mistral5 {
 namespace bk = basalt::kernels;
 
 void Session::between_requests() {
+    if (shared_lookup()) ds_.cached_anchor.clear();
     if (!m_.tp2() && m_.experts()) m_.experts()->new_request();
 }
 
@@ -35,9 +36,18 @@ model::Result Session::decode_window(const model::DecodeRequest& original) {
     auto r = original;
     // A single attempt may use the previous chain, and only at the same
     // settled state. An intervening settle, trim or restore invalidates it.
-    const bool cached = !m_.tp2() && ds_.cached_anchor.matches(r.pos, r.tokens, r.n_tokens) &&
+    const auto anchor = ds_.cached_anchor;
+    const bool matches = !m_.tp2() && anchor.matches(r.pos, r.tokens, r.n_tokens) &&
                         win_rows_ == 0 && win_pos_ == r.pos && mtp_next_ == r.pos - 1;
     ds_.cached_anchor.clear();
+    const bool cached = matches && anchor.stage == Drafts::Anchor::Stage::Solo;
+    const bool peer_anchor = matches && anchor.stage == Drafts::Anchor::Stage::Ready &&
+        shared_lookup() && m_.batch().lookup_owner == this && anchor.batch_generation == m_.batch_round_gen() &&
+        !shared_end_ && !image_embeddings_ && !r.proposal_rows && !r.probe_first_draft && r.drawn_drafts &&
+        r.row_tokens && !r.next_token && !r.logits && r.sampling && !r.sampling->greedy &&
+        r.sampling->temperature > 0.f && !r.sampling->allow_mask && !r.sampling->logit_bias && !draws_.bias_on() &&
+        r.n_tokens >= 2 && r.n_tokens <= anchor.steps + 1 &&
+        std::equal(r.tokens + 1, r.tokens + r.n_tokens, ds_.io_h + Drafts::kPicks);
     ds_.probe = !m_.tp2() && r.probe_first_draft;   // every window, including reads, replaces a skipped launch's permission
     const int offered = std::exchange(ds_.offered, 0);
     ds_.collect = ds_.probe && r.sampling && proposal::eligible(*r.sampling) && !r.history && !r.history_len &&
@@ -189,7 +199,9 @@ model::Result Session::decode_window(const model::DecodeRequest& original) {
                               r.sampling->xtc_prob <= 0.0f && r.sampling->smooth_factor <= 0.0f &&
                               r.sampling->dyna_low == r.sampling->dyna_high;
         int vhead = 0;
-        if (m_.vproxy() && bk::mx_vhead_supported(g_.n_embd, g_.n_vocab, head)) {
+        // Score every vocabulary row on the new lookup path, including partial suffixes.
+        const bool wide_lookup = shared_lookup() && head == n && n > max_window();
+        if (!wide_lookup && m_.vproxy() && bk::mx_vhead_supported(g_.n_embd, g_.n_vocab, head)) {
             if (vhead_safe) vhead = 1;
             else if (to_depth) vhead = min_p_vhead(r.sampling->min_p);
         }
@@ -238,6 +250,11 @@ model::Result Session::decode_window(const model::DecodeRequest& original) {
     }
     // Settle will still commit the target state and write every other row.
     if (cached) mtp_next_ = r.pos;
+    if (peer_anchor) {
+        // Settlement decides how many rows survived. Do not advance the MTP cursor here.
+        ds_.cached_anchor = anchor;
+        ds_.cached_anchor.stage = Drafts::Anchor::Stage::Verified;
+    }
     stale_ = false;
     cells_valid_ = r.pos + r.n_tokens;
     return {};
@@ -283,6 +300,7 @@ model::Result Session::copy_logits(int row, float* out) {
 }
 
 model::Result Session::set_history(const int32_t* tokens, int64_t n) {
+    if (shared_lookup()) ds_.cached_anchor.clear();
     hist_.assign(tokens, tokens + n);
     return {};
 }

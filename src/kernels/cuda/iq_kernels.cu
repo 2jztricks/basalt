@@ -43,12 +43,16 @@
 #include "mxfp4_cpasync.cuh"
 #include "mxfp4_expert_staged.cuh"
 #include "mxfp4_sectors.cuh"
+#include "coordinate.cuh"
 #include "iq_kernels_quant.cuh"
 #include "iq_kernels_launch.cuh"
 #include "mxfp4_down_sparse.cuh"   // after the launch helpers: its launches are programmatic dependents too
 
 #include "mxfp4_resident.cuh"
 #include "mx_mma.cuh"
+#ifdef BASALT_NANO_R86
+thread_local int ns_peer_mask=0;
+#endif  // BASALT_NANO_R86
 namespace basalt::kernels {
 #include "nvfp4_grouped_mma.cuh"
 
@@ -498,21 +502,16 @@ void grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr
     // groups and wide windows benefit from decoding the weights once for several entries.
     const bool rows2 = Lg.n_embd == 2048 && Lg.n_ff == 512 && cap_entries <= 64 && grid_groups <= 0;
     const dim3 ggu((unsigned) ((2 * Lg.n_ff + GU_ROWS - 1) / GU_ROWS), (unsigned) gy);
-    const bool fused_relu2 = ACT == Act::Relu2 && t_relu2_fused && !v1 && !g_old_kernels && mxfp4_gu_relu2_halfwarp_usable(L);
-    // Only a complete sector call owns both ends of the unsigned scratch. Split phases exchange ordinary q8_1.
-    const bool sector_u8 = L.down_sectors && fused_relu2 && g_exp_phase == 0;
     if (g_exp_phase != 2) {
     if (ACT == Act::Relu2 && (L.up_type != L.gu_type || L.n_ff % 64 != 0)) {
         basalt::log::error("basalt", "native_expert_grouped: a gateless expert needs one type and n_ff %% 64 == 0");
         std::exit(1);
     }
     // a gateless MXFP4 expert of latent 768: up rows, squared ReLU and q8_1 (and the sparse down's masks) in one kernel
+    const bool fused_relu2 = ACT == Act::Relu2 && t_relu2_fused && !v1 && !g_old_kernels && mxfp4_gu_relu2_halfwarp_usable(L);
     if (fused_relu2) {
         const dim3 ghw((unsigned) (L.n_ff / 32), (unsigned) gy);
-        if (sector_u8)
-            launch_pdl(native_gu_relu2_halfwarp_kernel<false, true>, ghw, dim3(256), 0, s, grp_ptr, grp_start, n_groups,
-                       ent_tok, X, L, hq, (uint32_t*) nullptr);
-        else if (sparse_dn)
+        if (sparse_dn)
             launch_pdl(native_gu_relu2_halfwarp_kernel<true>, ghw, dim3(256), 0, s, grp_ptr, grp_start, n_groups,
                        ent_tok, X, L, hq, act_mask);
         else
@@ -605,21 +604,16 @@ void grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr
     }
     if (g_exp_phase == 1) return;
     if (L.down_sectors) {
-        const dim3 grid(24, (unsigned) gy);
-        // Both variants read sector weights. Use paired register lookups on narrow windows.
-        const auto run = [&]<bool U8>() {
-            if (chain && cap_entries == cap_groups && cap_entries <= 30 && cap_entries % 10 == 0)
-                launch_dependent_smem<512>(sector_down<true, U8>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
-            else if (chain)
-                launch_dependent_smem<512>(sector_down<false, U8>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
-            else
-                sector_down<false, U8><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
-        };
-        if (sector_u8 && chain && grid_groups <= 0 && cap_entries == cap_groups &&
-            (cap_entries == 20 || cap_entries == 30))
-            launch_dependent_smem<256>(sector_word_down, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
-        else if (sector_u8) run.template operator()<true>();
-        else run.template operator()<false>();
+        // Both phases share signed q8_1. Each coordinate block covers 64 outputs.
+        const dim3 grid(12, (unsigned) gy);
+        if (chain)
+            launch_dependent_smem<512>(coord_down<2, 2, 2, false, false>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+#ifdef BASALT_NANO_R86
+        else if (ns_peer_mask & 2)
+            coord_down<2, 2, 2, false, true><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+#endif
+        else
+            coord_down<2, 2, 2, false, false><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         check("native_expert_grouped/sectors");
         return;
     }

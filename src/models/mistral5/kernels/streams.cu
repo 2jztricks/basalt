@@ -1,3 +1,4 @@
+#include <cstdlib>
 // src/models/mistral5/kernels/streams.cu - the wide residual's step: a sublayer's write into the streams and the next
 // reads through their norms, one launch; and the squared ReLU with its q8_1 codes
 // (basalt/models/mistral5/kernels.hpp). A cluster of blocks per row, each a slice of it; a thread holds the same values of
@@ -839,7 +840,11 @@ void stream_step(float* streams, const float* update, const float* update2, cons
     const bool use_rows = special_out || rows >= kStepRowsFrom;
     const bool mx_only = n_reads == 1 && reads[0].out_mx && !reads[0].out_bf16 && !reads[0].out_bf16_lo && !reads[0].out &&
                          !reads[0].out_q;
-    if (use_rows && aligned_v4 && !any_q) {
+    static const bool allow_v4 = [] {
+        const char* v = std::getenv("NS_R79_V4");
+        return !v || v[0] != '0' || v[1] != 0;
+    }();
+    if (use_rows && aligned_v4 && !any_q && allow_v4) {
         if (width == 3072) {
             if (mx_only)
                 bk::launch_pdl(step_rows_v4_kernel<3, true>, dim3((unsigned) rows), dim3(kSplit * 32), 0, (cudaStream_t) stream, a);

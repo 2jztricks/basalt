@@ -1,8 +1,23 @@
+#ifdef BASALT_NANO_R86
+#include <cstdlib>
+#endif  // BASALT_NANO_R86
 // src/models/mistral5/session_forward.cpp - a Mistral 5 session's forward: a call's staging, the window's graph, the
 // blocks' launches and the draw.
 #include "models/mistral5/session_internal.hpp"
+#include "stripe.hpp"
+namespace basalt::models::mistral5::asym {
+void route_grid(const float*,const uint16_t*,int,float*,const uint8_t*,const void*,float*,cudaStream_t);
+struct JoinQkv {
+    const uint8_t *weight=nullptr;
+    bool ready=false;
+    ~JoinQkv();
+};
+static thread_local JoinQkv* join_qkv=nullptr;
+JoinQkv::~JoinQkv(){if(join_qkv==this)join_qkv=nullptr;}
+}
 
 #include "basalt/core/window_sync.hpp"
+#include "basalt/log.hpp"
 #include "basalt/kernels/bf16_gemv.hpp"
 #include "basalt/kernels/expert_plan.hpp"
 #include "basalt/kernels/iq_kernels.hpp"
@@ -20,12 +35,89 @@
 #include "models/mistral5/prompt.hpp"
 #include "models/mistral5/residency.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
+#ifdef BASALT_NANO_R86
+#include <cstdio>
+namespace basalt::kernels {
+void ns_join(const uint8_t*,const void*,const float*,const uint16_t*,float*,float*,int,int,int,int,bool,void*);
+}
 namespace basalt::models::mistral5 {
+void ns_verify_prepared(const float*,const float*,const float*,const float*,int,unsigned long long*,void*);
+namespace {
+struct PrepAudit {
+    int mode=0;
+    float *buffer=nullptr;
+    unsigned long long *stat=nullptr;
+    bool started=false;
+    void init(){
+        if(started) return;
+        const char* k=std::getenv("NS_R10_PREP");
+        mode=k?std::atoi(k):0;
+        if(mode<0 || mode>2) throw std::runtime_error("invalid NS_R10_PREP");
+        if(mode==2){
+            if(cudaMalloc(&buffer,4*(2*16896+96)*sizeof(float))!=cudaSuccess ||
+               cudaMalloc(&stat,4*sizeof(*stat))!=cudaSuccess ||
+               cudaMemset(stat,0,4*sizeof(*stat))!=cudaSuccess) throw std::runtime_error("prep audit allocation");
+        }
+        std::fprintf(stderr,"NS R10 preparation=%d\n",mode);
+        started=true;
+    }
+    bool check(cudaStream_t st){
+        unsigned long long r[4]={};
+        if(cudaStreamSynchronize(st)!=cudaSuccess || cudaMemcpy(r,stat,sizeof(r),cudaMemcpyDeviceToHost)!=cudaSuccess) return false;
+        if(r[3] || r[0]+r[1]+r[2]) std::fprintf(stderr,"NS R10 audit w2=%llu w3=%llu w4=%llu unequal=%llu\n",r[0],r[1],r[2],r[3]);
+        return r[3]==0;
+    }
+};
+thread_local PrepAudit prep;
+}
+
+static int ns_projection() {
+    static const int mode=[](){
+        const auto* val=std::getenv("NS_JOIN_MODE");
+        int i=val?std::atoi(val):0;
+        if(i<0||i>3)i=0;
+        std::fprintf(stderr,"NS joined projection mode=%d verify=%d\n",i,std::getenv("NS_JOIN_VERIFY")!=nullptr);
+        return i;
+    }();
+    return mode;
+}
+static bool ns_projection_verify(){
+    static const bool a=std::getenv("NS_JOIN_VERIFY")!=nullptr;
+    return a;
+}
+}
+namespace basalt::kernels {void ns_gdp_product(const uint8_t*,const void*,float*,int,void*);}
+namespace basalt::models::mistral5 {
+static int mk_mode() {
+    static const int mode=[](){const char* v=std::getenv("NS_MK_MASK");return v?std::atoi(v):0;}();
+    return mode;
+}
+
+#else
+namespace basalt::models::mistral5 {
+#endif  // BASALT_NANO_R86
 namespace bk = basalt::kernels;
+
+namespace {
+int mega_switch(const char* name, int maximum) {
+    const char* v = std::getenv(name);
+    return v && v[0] >= '1' && v[0] <= '0' + maximum && !v[1] ? v[0] - '0' : 0;
+}
+
+// Host dispatches include graph construction, not subsequent graph replays.
+void mega_count(bool router, int mode, int rows, int suffix) {
+    static thread_local unsigned long long counts[2][5] = {};
+    const auto n = ++counts[router][rows];
+    if (n == 1 || (n >= 64 && !(n & (n - 1))))
+        basalt::log::info("basalt mistral5", "%s mode=%d rows=%d suffix=%d dispatches=%llu",
+                          router ? "NS_ROUTER_FAST" : "NS_GDP_MEGA", mode, rows, suffix, n);
+}
+}  // namespace
 
 // A call's tokens and positions (pos0..) to the card.
 void Session::stage(Work& w, const int32_t* tokens, int rows, int64_t pos0) {
@@ -75,10 +167,16 @@ static void schedule_ring(cudaStream_t routed, cudaStream_t mixer) {
 // (device rows) stand in for the tokens' embeddings, launched direct.
 bool Session::forward(const int32_t* tokens, int rows, int64_t pos0, int head, const float* embeds, std::string& err, int vhead) {
     batch_logits_ = nullptr;
+    prep.init();
     TierExperts* ex = m_.experts();
+    if (bool(embeds) != image_embeddings_ || bool(tokens) == image_embeddings_) {
+        err = "BreadChonk v4 picture window input mismatch";
+        return false;
+    }
     if (!ex->begin_window(stream_, err) || !ex->launch_peers(rows, err)) return false;
     stage(w_, tokens, rows, pos0);
-    window_cold_ = rows == kSoloRows;   // exclude the wide shape until its graph is cached
+    window_cold_ = rows == kSoloRows;
+    if(asym::stripe && asym::stripe->trace_on())asym::stripe->begin(rows,stream_);
     const int64_t keys = keys_of(pos0 + rows - 1);
     bool ok = true;
     try {
@@ -92,7 +190,9 @@ bool Session::forward(const int32_t* tokens, int rows, int64_t pos0, int head, c
             if (it != graphs_.end()) {
                 window_cold_ = false;
                 ok = it->second.launch(stream_, err);
-            } else if (direct_.insert(key).second || nocapture_.count(key) != 0) {   // a shape's first window runs direct, as does one whose graph found no device memory
+            } else if ((shared_lookup() && head == rows && rows > max_window() && rows < kSoloRows) ||
+                       direct_.insert(key).second || nocapture_.count(key) != 0) {
+                // Keep partial lookup widths out of the graph cache. The full shape still warms up once.
                 embed_streams(m_.embedding(), w_.io, rows, g_.n_embd, w_.streams, stream_);
                 body(w_, rows, head, keys, true, -1, vhead);
             } else {
@@ -102,14 +202,28 @@ bool Session::forward(const int32_t* tokens, int rows, int64_t pos0, int head, c
                     if (single_window_graph_keys(kv.first) != keys) { stale_bucket = true; break; }
                 if (stale_bucket && cudaStreamSynchronize(stream_) == cudaSuccess) evict_graphs(keys);
                 core::CapturedGraph gr;
+                const unsigned before=asym::stripe?asym::stripe->products:0;
+                const unsigned nmirror=asym::stripe?asym::stripe->mirrors:0;
+                const unsigned nstart=asym::stripe?asym::stripe->starts:0;
+                const unsigned ab_before=asym::stripe?asym::stripe->coefficients:0;
                 ok = gr.begin(stream_, err);
                 if (ok) {
-                    embed_streams(m_.embedding(), w_.io, rows, g_.n_embd, w_.streams, stream_);
-                    body(w_, rows, head, keys, true, -1, vhead);
+                    try {
+                        embed_streams(m_.embedding(), w_.io, rows, g_.n_embd, w_.streams, stream_);
+                        body(w_, rows, head, keys, true, -1, vhead);
+                    } catch (...) {
+                        cudaGraph_t abandoned = nullptr;
+                        (void)cudaStreamEndCapture(stream_, &abandoned);
+                        if(abandoned) (void)cudaGraphDestroy(abandoned);
+                        throw;
+                    }
                     using Priority = core::CapturedGraph::Priority;
                     ok = gr.end(stream_, err, Priority::Captured) && gr.launch(stream_, err);
                 }
                 if (ok) {
+                    if(asym::stripe && asym::stripe->mirrors!=nmirror)std::fprintf(stderr,"NS_MIRROR window rows=%d sends=%u\n",rows,asym::stripe->mirrors-nmirror);
+                    if(asym::stripe && asym::stripe->starts!=nstart)std::fprintf(stderr,"NS_JOINT window rows=%d starts=%u\n",rows,asym::stripe->starts-nstart);
+                    if(asym::stripe && asym::stripe->products!=before) std::fprintf(stderr,"NS_ASYM captured window rows=%d projections=%u coefficients=%u\n",rows,asym::stripe->products-before,asym::stripe->coefficients-ab_before);
                     graphs_.emplace(key, std::move(gr));
                 } else if (gr.status() == cudaErrorMemoryAllocation) {   // the graph found no device memory and nothing ran: run the window direct
                     (void) cudaGetLastError();
@@ -135,10 +249,15 @@ bool Session::forward(const int32_t* tokens, int rows, int64_t pos0, int head, c
         (void) cudaStreamSynchronize(stream_);
         return false;
     }
+    if(asym::stripe && asym::stripe->trace_on())asym::stripe->end(stream_);
     ex->issue_copies(head > 0);
     const bool solo = head > 0 && !w_.prompt_rows(rows) && m_.slots() == 1 && m_.batch_rows() == 0 &&
                       segs_.empty() && !m_.adapters();
     ex->end_window(rows, stream_, solo ? side_ : nullptr);
+    if (prep.mode == 2 && !prep.check(stream_)) {
+        err = "R10 preparation differs";
+        return false;
+    }
     // A window without scores can go straight to the next placement refresh.
     // Finish the worker reads and the host choice log before reusing either table.
     if (!head && ex->off_card() && core::window_sync::host_sync(stream_) != cudaSuccess) {
@@ -151,6 +270,7 @@ bool Session::forward(const int32_t* tokens, int rows, int64_t pos0, int head, c
     win_inplace_ = rows == 1;
     win_conv_inplace_ = false;
     win_row0_ = 0;
+    win_taps_ = m_.next_taps_window();
     win_tok_.assign(tokens ? tokens : nullptr, tokens ? tokens + rows : nullptr);
     if (!tokens) win_tok_.assign((size_t) rows, g_.img_token);
     return check(err) && !ex->failed(err);
@@ -180,6 +300,10 @@ void Session::mx8(Work& w, const Mx8& m, const float* x, int rows, float* y, boo
         return;
     }
     if (quantize) bk::native_quantize_q8_1(x, w.xq, (int) m.K, rows, stream_);
+    if (asym::stripe && !w.prompt && segs_.empty() && asym::stripe->product(m,w.xq,y,rows,stream_)) {
+        bk::pdl_state().plain=1;
+        return;
+    }
     // The concurrent routed experts own w.exq. Use the unoccupied tail of
     // w.xq on this stream. After glu has produced all the codes, the widest
     // down projection can reuse its now dead 32 x K float input instead.
@@ -193,6 +317,9 @@ void Session::mx8(Work& w, const Mx8& m, const float* x, int rows, float* y, boo
     }
     if (m.paired) {
         if (rows > 32) throw std::runtime_error("mistral5 decode: paired MXFP8 weight exceeds 32 rows");
+#ifdef BASALT_NANO_R86
+        if(m.K==3072 && m.rows==18432){bk::ns_gdp_product(m.w,w.xq,y,rows,stream_);return;}
+#endif  // BASALT_NANO_R86
         bk::native_mxfp8_paired_mmvq(m.w, w.xq, y, (int) m.K, rows, stream_);
         return;
     }
@@ -223,15 +350,27 @@ void Session::gdp(Work& w, const BlockWeights& b, int rows, bool window, bool xq
     int64_t gate_ld = P;
     const size_t sf = (size_t) s.heads * kGdpV * kGdpK;
     const bool batch = !segs_.empty();
-    const bool wide = window && !batch && rows > kRows;
-    const bool joined = window && !m_.adapters() && !batch && !packed && rows >= 2 && rows <= 4 && m_.slots() == 1 &&
-                        !m_.batch_rows() && !m_.experts()->peer() && E == 3072 && P == 18432 &&
-                        s.heads == 24 && s.n == 3 && s.conv == 4 && !(reinterpret_cast<uintptr_t>(b.gdp.ab.w) & 3) &&
-                        !(reinterpret_cast<uintptr_t>(w.xa) & 7) && !(reinterpret_cast<uintptr_t>(b.gdp.conv) & 15);
-    const int record = wide ? kSoloRows : kRows;
-    float* ab = window && !batch ? rec_ab_ + (size_t) b.state * record * abw : w.ab;
-    const int64_t lab = window ? abw : abw + (int64_t) s.heads * s.rec_n();   // a prompt slice's rows keep their inner products after the decays
     const Mx8& weight = b.gdp.in;
+    // The joined projection already writes AB. Otherwise preparation may compute
+    // it with the convolution, keeping the separate reference only for the peer audit.
+    const bool prep_shape = window && !batch && !packed && rows >= 2 && rows <= 4 && !m_.tp2() &&
+                            m_.slots() == 1 && !m_.adapters() && E == 3072 && P == 18432 && cc == 16896 &&
+                            abw == 96 && s.heads == 24 && s.n == 3 && s.conv == 4 &&
+                            !(reinterpret_cast<uintptr_t>(b.gdp.ab.w) & 3) && !(reinterpret_cast<uintptr_t>(w.xa) & 7) &&
+                            !(reinterpret_cast<uintptr_t>(b.gdp.conv) & 15);
+    const bool use_prep = prep_shape && (m_.experts()->peer() ? prep.mode != 0 : !m_.batch_rows()) &&
+                          (weight.mx7_scale >= 0 || !ns_projection());
+    const bool audit_prep = use_prep && prep.mode == 2 && m_.experts()->peer();
+    const bool wide = window && !batch && rows > kRows;
+    const int stride = wide ? kSoloRows : kRows;
+    const float* remote=nullptr;
+    int remote_n=0;
+    int mega = 0;
+    const bool fold_ok=cc==16896 && s.heads==24 && s.n==3 && s.conv==4 && P==18432 &&
+                       !batch && !m_.tp2() && m_.slots()<=4 && !m_.adapters() && !touched(w,At::Q) &&
+                       !touched(w,At::K) && !touched(w,At::V) && !touched(w,At::Gate);
+    float* ab = window && !batch ? rec_ab_ + (size_t) b.state * stride * abw : w.ab;
+    const int64_t lab = window ? abw : abw + (int64_t) s.heads * s.rec_n();   // a prompt slice's rows keep their inner products after the decays
     bool gate_ready = false;
     if (packed) {
         // This stream has passed the last reader of xr, which may share xln.
@@ -248,20 +387,47 @@ void Session::gdp(Work& w, const BlockWeights& b, int rows, bool window, bool xq
         }
         gate_ready = prompt_->gdp_planes(projection, w.xa, rows, w.proj, b.gdp.ab.w, abw, ab, lab, stream_, direct);
     } else {
-        if (weight.mx7_scale >= 0) {
-            if (batch || rows <= 0 || rows > kSoloRows || w.xp || !w.xq ||
-                (size_t) rows * (size_t) (E / 32) * 36 > w.xq_bytes)
-                throw std::runtime_error("mistral5: invalid packed GDP window");
+#ifdef BASALT_NANO_R86
+        if (weight.mx7_scale < 0 && ns_projection() && window && !batch && !m_.tp2() && m_.slots() == 1 &&
+            !m_.adapters() && rows >= 1 && rows <= 4 && E == 3072 && abw == 96 && lab == abw &&
+            P == 18432 && weight.K == E && !weight.paired) {
             if (!xq) bk::native_quantize_q8_1(w.xa, w.xq, E, rows, stream_);
-            // Match mx8's full-window activation packing, outside the concurrent experts' buffers.
-            const size_t n = (size_t) E * 36;
-            void* spare = rows >= 17 && 2 * n <= w.xq_bytes ? static_cast<uint8_t*>(w.xq) + n : nullptr;
-            if (!bk::native_mx7_mmvq(weight.w, weight.mx7_scale, w.xq, w.proj, rows, spare, spare ? n : 0, stream_))
-                throw std::runtime_error("mistral5: projecting a packed GDP input failed");
+            if (ns_projection_verify()) {
+                mx8(w, weight, nullptr, rows, w.proj, false);
+                bf16(w, b.gdp.ab.w, abw, E, w.xa, rows, ab, lab);
+            }
+            bk::ns_join(weight.w, w.xq, w.xa, b.gdp.ab.w, w.proj, ab, P, abw, rows,
+                        ns_projection(), ns_projection_verify(), stream_);
+        } else
+#endif
+        if (weight.mx7_scale < 0 && asym::stripe && window && !batch && !w.prompt && rows >= 1 && rows <= 4 &&
+            !use_prep && E == 3072 && abw == 96 && lab == abw && asym::stripe->mapped(weight, rows)) {
+            if (!xq) bk::native_quantize_q8_1(w.xa, w.xq, E, rows, stream_);
+            static const int mode = mega_switch("NS_GDP_MEGA", 2);
+            if (mode && rows >= 2 && fold_ok && m_.slots() == 2 && w.xq && !b.gdp.out.paired &&
+                b.gdp.out.K == 1536 && b.gdp.out.rows == 3072 && !(reinterpret_cast<uintptr_t>(b.gdp.conv) & 15u))
+                mega = mode;
+            // Decline the mapped view for mode 1 so product joins the suffix into w.proj.
+            if (!asym::stripe->product(weight, w.xq, w.proj, rows, stream_, w.xa, b.gdp.ab.w, ab,
+                                       fold_ok && mega != 1 ? &remote : nullptr, &remote_n))
+                throw std::runtime_error("NS_ASYM missed coefficient split");
+            bk::pdl_state().plain = 1;
         } else {
-            mx8(w, weight, w.xa, rows, w.proj, !xq);
+            if (weight.mx7_scale >= 0) {
+                if (batch || rows <= 0 || rows > kSoloRows || w.xp || !w.xq ||
+                    (size_t) rows * (size_t) (E / 32) * 36 > w.xq_bytes)
+                    throw std::runtime_error("mistral5: invalid packed GDP window");
+                if (!xq) bk::native_quantize_q8_1(w.xa, w.xq, E, rows, stream_);
+                // Match mx8's full-window activation packing, outside the concurrent experts' buffers.
+                const size_t n = (size_t) E * 36;
+                void* spare = rows >= 17 && 2 * n <= w.xq_bytes ? static_cast<uint8_t*>(w.xq) + n : nullptr;
+                if (!bk::native_mx7_mmvq(weight.w, weight.mx7_scale, w.xq, w.proj, rows, spare, spare ? n : 0, stream_))
+                    throw std::runtime_error("mistral5: projecting a packed GDP input failed");
+            } else {
+                mx8(w, weight, w.xa, rows, w.proj, !xq);
+            }
+            if (!use_prep || audit_prep) bf16(w, b.gdp.ab.w, abw, E, w.xa, rows, ab, lab);
         }
-        if (!joined) bf16(w, b.gdp.ab.w, abw, E, w.xa, rows, ab, lab);
     }
     adapt(w, {{At::Q, w.proj}, {At::K, w.proj + s.q_cols()}, {At::V, w.proj + s.q_cols() + s.k_cols()}, {At::Gate, w.proj + cc}}, P, w.xa, rows,
           w.ad_z, packed ? adapter::Num::BF16 : adapter::Num::F32);
@@ -276,14 +442,63 @@ void Session::gdp(Work& w, const BlockWeights& b, int rows, bool window, bool xq
                                stream_, m_.batch().seg_of);
             gdp_scan_segs(abw, s, w.go, m_.batch().gseg, nseg, off, stream_);
         } else {
-            float* in = rec_in_ + (size_t) b.state * record * cc;
+            float* in = rec_in_ + (size_t) b.state * stride * cc;
             float* conv = wide ? w.conv : rec_conv_ + (size_t) b.state * kRows * cc;
-            // A wide window retains the raw input and recomputes prepared rows only for a partial commit.
-            if (joined) {
-                gdp_window_prep(w.proj, cst, b.gdp.conv, w.xa, b.gdp.ab.w, b.gdp.a_log, b.gdp.dt_bias, rows,
-                                conv, in, ab, stream_);
-            } else {
+            if (mega == 1 || (mega == 2 && remote)) {
+                // Both projections and AB are joined here. Keep the primary state and history intact
+                // until settle() chooses the accepted prefix of the regular in/conv/ab records.
+                gdp_decode_mega(w.proj, remote, remote_n, b.gdp.conv, cst, ab, b.gdp.a_log, b.gdp.dt_bias,
+                                st, gs_win_ + (size_t) b.state * sf, conv, in, b.gdp.norm, g_.rms_eps,
+                                rows, w.xq, stream_);
+                mega_count(false, mega, rows, remote_n);
+                bk::pdl_state().plain = 1;
+                mx8(w, b.gdp.out, nullptr, rows, w.upd, false);
+                return;
+            }
+            static const int grid=[](){auto p=std::getenv("NS_GRID");return p?std::atoi(p):0;}();
+            static const int fused=[](){
+                const char* p=std::getenv("NS_SINGLE_MASK");const int one=p?std::atoi(p):0;
+                const char* q=std::getenv("NS_QUARTER_MASK");const int four=q?std::atoi(q):0;
+                if((one & four) || one<0 || one>15 || four<0 || four>15)
+                    throw std::runtime_error("invalid NS head masks");
+                const int mode=one|four;
+                std::fprintf(stderr,"NS head fold mode=%d selected\n",mode);
+                return mode;
+            }();
+            if(fused && grid==2 && remote && fold_ok && !use_prep && rows>=1 && rows<=4 && !w.prompt_rows(rows) &&
+               E==3072 && abw==96 && !b.gdp.out.paired && b.gdp.out.K==1536 && b.gdp.out.rows==3072 &&
+               !touched(w,At::Out) && !touched(w,At::OutAfter) && w.xq && remote_n>=1536 && remote_n<=4608 &&
+               reinterpret_cast<uintptr_t>(b.gdp.conv)%16==0 && (fused & (1<<(rows-1)))) {
+                static unsigned seen=0;
+                if(!(seen&(1u<<rows))){
+                    std::fprintf(stderr,"NS head fold launch rows=%d\n",rows);
+                    seen|=1u<<rows;
+                }
+                asym::grid_run(w.proj,remote,remote_n,b.gdp.conv,cst,rows,conv,in,ab,b.gdp.a_log,b.gdp.dt_bias,
+                    st,rows==1?st:gs_win_+(size_t)b.state*sf,w.go,b.gdp.norm,g_.rms_eps,w.xq,nullptr,w.upd,stream_);
+                bk::pdl_state().plain=1;
+                mx8(w,b.gdp.out,nullptr,rows,w.upd,false);
+                return;
+            }
+            if(grid==1 && remote && fold_ok && !use_prep && rows>=1 && rows<=4 && !w.prompt_rows(rows) &&
+               E==3072 && abw==96 && !b.gdp.out.paired && b.gdp.out.K==1536 && b.gdp.out.rows==3072 &&
+               !touched(w,At::Out) && !touched(w,At::OutAfter) && w.xq){
+                asym::grid_run(w.proj,remote,remote_n,b.gdp.conv,cst,rows,conv,in,ab,b.gdp.a_log,b.gdp.dt_bias,
+                    st,rows==1?st:gs_win_+(size_t)b.state*sf,w.go,b.gdp.norm,g_.rms_eps,w.xq,b.gdp.out.w,w.upd,stream_);
+                bk::pdl_state().plain=1;
+                return;
+            }
+            // the records keep the inputs and the prepared rows
+            if(remote)
+                asym::fold_prep(w.proj,remote,remote_n,b.gdp.conv,cst,rows,conv,in,ab,b.gdp.a_log,b.gdp.dt_bias,stream_);
+            else if (!use_prep || audit_prep)
                 gdp_conv_prep(w.proj, P, b.gdp.conv, cst, rows, s, conv, in, ab, abw, b.gdp.a_log, b.gdp.dt_bias, stream_);
+            if (use_prep) {
+                float* c = audit_prep ? prep.buffer : conv;
+                float* r = audit_prep ? prep.buffer + cc * rows : in;
+                float* a = audit_prep ? prep.buffer + 2 * cc * rows : ab;
+                gdp_window_prep(w.proj, cst, b.gdp.conv, w.xa, b.gdp.ab.w, b.gdp.a_log, b.gdp.dt_bias, rows, c, r, a, stream_);
+                if (audit_prep) ns_verify_prepared(conv, in, ab, prep.buffer, rows, prep.stat, stream_);
             }
             gdp_scan(conv, ab, abw, st, rows == 1 ? st : gs_win_ + (size_t) b.state * sf, rows, s, w.go, stream_);   // one row: in place
         }
@@ -420,7 +635,8 @@ void Session::sdsa_keys(Work& w, const SdsaWeights& s, const SdsaCache& c, const
         mx8(w, kv, x, rows, w.proj, !xq);
         adapt(w, {{At::K, w.proj}, {At::V, w.proj + g_.head_dim}}, ld, x, rows, w.ad_z);
     } else {
-        mx8(w, s.qkv, x, rows, w.proj, !xq);
+        if (!(asym::join_qkv && asym::join_qkv->ready && asym::join_qkv->weight == s.qkv.w))
+            mx8(w, s.qkv, x, rows, w.proj, !xq);
         adapt(w, {{At::Q, w.proj}, {At::K, w.proj + qd}, {At::V, w.proj + qd + g_.head_dim}}, ld, x, rows, w.ad_z);
     }
     bf16(w, s.idx_kw.w, kwr, E, x, rows, w.kw, kwr);
@@ -858,13 +1074,33 @@ void Session::moe_start(Work& w, const MoeWeights& mw, const float* x, int rows,
 void Session::moe_finish(Work& w, const MoeWeights& mw, int rows, bool ring, float* out, const Mx8* warm) {
     const int E = g_.n_embd, LT = g_.n_latent, k = g_.n_used;
     const bool merge = !w.prompt_rows(rows) && ring && m_.experts()->off_card();
-    const bool fused = merge && !w.combine_early && rows > 0 && rows <= kSoloRows && k == 10 && LT == 768 &&
+    const bool fused_peer = merge && m_.experts()->peer() && (mk_mode() & 2) && rows <= 4 && k == 10 && LT == 768;
+    const bool fused = fused_peer || (merge && !w.combine_early && rows > 0 && rows <= kSoloRows && k == 10 && LT == 768 &&
                        m_.slots() == 1 && m_.batch_rows() == 0 && segs_.empty() && mw.layer < g_.n_moe &&
-                       !m_.experts()->all_on_card() && !m_.experts()->peer();
+                       !m_.experts()->all_on_card() && !m_.experts()->peer());
     if (merge) {
-        const size_t bytes = !warm ? 0 : warm->mx7_scale >= 0 ? bk::kMx7Stride
-                                          : (size_t) warm->rows * (size_t) (warm->K / 128) * 132;
-        m_.experts()->merge(mw.layer, rows, w.ex_rows, stream_, warm ? warm->w : nullptr, bytes,
+        const void* src = warm ? warm->w : nullptr;
+        size_t bytes = !warm ? 0 : warm->mx7_scale >= 0 ? bk::kMx7Stride
+                                   : (size_t) warm->rows * (size_t) (warm->K / 128) * 132;
+        // The stripe hints describe uncompressed rows, never a compact packet.
+        if (fused && warm && warm->mx7_scale < 0 && asym::stripe && !m_.adapters() && E == 3072 &&
+            mw.lat_up.w && mw.lat_up.K == 768 && mw.lat_up.rows == 3072) {
+            static const int hint=[](){
+                const char* p=std::getenv("NS_WARM_NEXT");
+                int v=p?std::atoi(p):0;
+                std::fprintf(stderr,"NS_WARM_NEXT mode=%d latent_bytes=4718592\\n",v);
+                return v;
+            }();
+            const bool recurrent=warm->w && warm->rows==18432 && warm->K==3072;
+            if(hint==1){src=nullptr;bytes=0;}
+            else if(hint==2 || (hint==6 && recurrent)){
+                src=mw.lat_up.w;
+                bytes=(size_t)mw.lat_up.K*mw.lat_up.rows*sizeof(uint16_t);
+            } else if(hint==4 && bytes>8388608u)bytes=8388608;
+            else if(hint==8 && recurrent)bytes=13824ull*3168;
+            else if(hint==9 && recurrent){src=nullptr;bytes=0;}
+        }
+        m_.experts()->merge(mw.layer, rows, w.ex_rows, stream_, src, bytes,
                             w.rw, mw.lat_norm, g_.rms_eps, fused ? w.latn : nullptr);
         // When moe_merge is elided on all-resident single-card main layers, keep latent_combine plain across the join.
         if (mw.layer < g_.n_moe && m_.experts()->all_on_card() && !m_.experts()->peer() && bk::pdl_state().on)
@@ -890,13 +1126,26 @@ const int32_t* Session::moe_route(Work& w, const MoeWeights& mw, const float* x,
     ra.n_expert = g_.n_expert, ra.n_embd = E, ra.k = k, ra.weight_scale = g_.routed_scale, ra.gate = bk::RouterGate::Sigmoid;
     TierExperts& ex = *m_.experts();
     int32_t* ids = ring && ex.off_card() ? ex.choices(mw.layer, rows) : w.ids;
-    if (bk::router_select_latent_rows(rows) &&
-        k == 10 && LT == 768 && E == 3072 && g_.n_expert == 512 &&
-        !(reinterpret_cast<uintptr_t>(x) & 7u) && !(reinterpret_cast<uintptr_t>(mw.lat_down.w) & 3u)) {
-        if (ring && rows <= 4 && m_.slots() == 1 && m_.batch_rows() == 0 &&
-            !(reinterpret_cast<uintptr_t>(x) & 15u) && !(reinterpret_cast<uintptr_t>(mw.router.w) & 7u))
-            bk::router_logits_3072(x, mw.router.w, rows, w.rlog, stream_);
-        else bk::router_logits_bf16(x, mw.router.w, rows, ra, w.rlog, stream_);
+    if (!w.prompt_rows(rows) && bk::router_select_latent_rows(rows) && k == 10 && LT == 768 && E == 3072 &&
+        g_.n_expert == 512 && !(reinterpret_cast<uintptr_t>(x) & 7u) && !(reinterpret_cast<uintptr_t>(mw.lat_down.w) & 3u)) {
+        static const int fast = mega_switch("NS_ROUTER_FAST", 1);
+        const bool two = fast && m_.slots() == 2 && !m_.tp2() && ex.peer() && !m_.adapters();
+        if (ring && rows <= 4 && ((m_.slots() == 1 && m_.batch_rows() == 0) || two) &&
+            !(reinterpret_cast<uintptr_t>(x) & 15u) &&
+            !(reinterpret_cast<uintptr_t>(mw.router.w) & 7u))
+        {
+            if (two) {
+                bk::router_logits_3072(x, mw.router.w, rows, w.rlog, stream_);
+                mega_count(true, fast, rows, 0);
+            } else if(auto *join=asym::join_qkv){
+                asym::route_grid(x,mw.router.w,rows,w.rlog,join->weight,w.xq,w.proj,stream_);
+                join->ready=true;
+                static thread_local bool seen=false;
+                if(!seen){seen=true;std::fprintf(stderr,"NS_ROUTE_GRID active\n");}
+            }else bk::router_logits_3072(x, mw.router.w, rows, w.rlog, stream_);
+        }
+        else
+            bk::router_logits_bf16(x, mw.router.w, rows, ra, w.rlog, stream_);
         bk::router_select_latent(w.rlog, mw.bias, rows, ra.weight_scale, ids, w.rw, x, mw.lat_down.w, w.lat, stream_);
     } else {
         bk::router_bf16(x, mw.router.w, mw.bias, rows, ra, w.rlog, ids, w.rw, stream_);
@@ -993,9 +1242,18 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
     void* xq = w.prompt_rows(rows) ? nullptr : w.xq;   // a window's, a batch window's too (w.xq holds its rows)
     const bool fork = !w.prompt_rows(rows);
     PromptWrite pend = carry ? *carry : PromptWrite{};
+    void* target = nullptr;
+    const bool timed = asym::stripe && asym::stripe->trace_on() && fork && window && only_block < 0 && rows <= 4;
+    unsigned recurrent = 0;
+
+    // The block drafter reads a window's rows (a batch window's too), or the prompt rows its pass keeps.
+    const Taps taps = !window ? taps_ : m_.dflash() ? Taps{m_.dflash()->window_taps(), 0, rows} : Taps{};
     const auto step = [&](StreamRead a, StreamRead b, int n) {
         const StreamRead rd[2] = {a, b};
-        stream_step(w.streams, pend.u, pend.u2, pend.write, pend.retain, g_.max_forget, rd, n, eps, rows, E, stream_);
+        if(target){
+            asym::publish_step(w.streams,pend.u,pend.u2,pend.write,pend.retain,g_.max_forget,rd,n,eps,rows,target,stream_);
+            target=nullptr;
+        } else stream_step(w.streams, pend.u, pend.u2, pend.write, pend.retain, g_.max_forget, rd, n, eps, rows, E, stream_);
         pend = {};
     };
     const auto feed = [&](const BlockWeights& b, const Mx8& up, const Mx8& down) {
@@ -1011,8 +1269,14 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
             step({b.ffn.read, b.ffn_norm, w.xf}, {}, 1);
             prompt_->mlp(up, down, w.xf, rows, w.upd, stream_);
         } else {
+            const bool cut = asym::stripe && xq && b.b.kind == Kind::Mlp && window && only_block < 0 && !w.prompt &&
+                             segs_.empty() && E == 3072 && !touched(w, At::Up) && !touched(w, At::Down) &&
+                             (target = asym::stripe->branch_target(up, rows));
             step({b.ffn.read, b.ffn_norm, w.xf, xq}, {}, 1);
-            feed_window(w, up, down, w.xf, rows, w.upd, xq != nullptr);
+            if (cut) {
+                asym::stripe->dense(up, down, xq, w.ffh, w.upd, rows, g_.clamp, stream_);
+                bk::pdl_state().plain = 1;
+            } else feed_window(w, up, down, w.xf, rows, w.upd, xq != nullptr);
         }
         adapt(w, {{At::DownAfter, w.upd}}, E, w.upd, rows, w.ad_z);
     };
@@ -1039,6 +1303,47 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
             steer(bi);
             continue;
         }
+        // After sparse attention the card's experts can finish before the shared MLP. Collect
+        // and project the routed rows on their own stream while the mixer writes its update.
+#ifdef BASALT_NANO_R86
+        const bool overlap = fork && b.moe.layer >= 0 && (b.b.kind == Kind::Sdsa ||
+            (b.b.kind==Kind::Gdp && rows<=4 && (mk_mode()&1) && !m_.adapters() && w.latn!=w.xf));
+#else
+        const bool overlap = fork && b.moe.layer >= 0 && b.b.kind == Kind::Sdsa;
+#endif  // BASALT_NANO_R86
+        static const int early_merge=[](){
+            const char *p=std::getenv("NS_EARLY_RMS");
+            return p?std::atoi(p):0;
+        }();
+        const bool eligible = segs_.empty() && fork && window && only_block<0 && !w.prompt && b.b.kind==Kind::Gdp &&
+            b.moe.layer>=0 && rows>=1 && rows<=4 && E==3072 && g_.n_latent==768 && g_.n_used==10 &&
+            mk_mode()==2 && !overlap && !m_.adapters() && w.latn!=w.lat && w.latn!=w.xf &&
+            w.latn!=w.upd && m_.experts()->off_card() && b.moe.lat_up.w && b.moe.lat_up.rows==E &&
+            b.moe.lat_up.K==768 && asym::stripe;
+        const bool early=eligible && (early_merge==1 || (early_merge==2 && rows>=3));
+        if(eligible){
+            static thread_local unsigned first[5]={};
+            if(++first[rows]<=20)std::fprintf(stderr,"NS_EARLY_RMS row=%d layer=%d early=%d\n",rows,b.moe.layer,int(early));
+        }
+        const auto combine = [&] {
+            m_.experts()->merge(b.moe.layer,rows,w.ex_rows,stream_,b.moe.lat_up.w,
+                (size_t)768*3072*sizeof(uint16_t),w.rw,b.moe.lat_norm,g_.rms_eps,w.latn);
+        };
+        const auto finish = [&] {
+            Mx8 warm;
+            if (bi + 1 < blocks.size()) {
+                const BlockWeights& next = blocks[bi + 1];
+                warm = next.b.kind == Kind::Gdp ? next.gdp.in : next.b.kind == Kind::Mlp ? next.up : next.sdsa.qkv;
+                if (overlap) warm.rows /= 4;   // leave bandwidth for the shared MLP
+            }
+            moe_finish(w, b.moe, rows, true, w.routed, &warm);
+        };
+        asym::JoinQkv join;
+        const bool measure=timed && b.b.kind==Kind::Gdp && b.moe.layer>=0;
+        if(measure)asym::stripe->block(++recurrent,stream_);
+        if(asym::stripe && b.b.kind==Kind::Gdp && window && fork && xq && !w.prompt && E==3072 &&
+           rows>=1 && rows<=4 && segs_.empty() && b.gdp.in.mx7_scale < 0 && !prep.mode && !ns_projection())
+            target=asym::stripe->mirror(b.gdp.in,rows);
         const bool packed = !m_.adapters() && !fork && b.moe.layer >= 0 && E == 3072 && rows >= 256 &&
                             rows <= PromptPath::kMaxChunk && (b.b.kind != Kind::Gdp || b.gdp.in.K == E);
         StreamRead mix{b.attn.read, b.attn_norm, w.xa, xq};
@@ -1064,10 +1369,23 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
                 }
                 step(route, mix, 2);
             }
+            if (asym::stripe && b.b.kind==Kind::Gdp && window && fork && xq && !w.prompt &&
+                rows>=1 && rows<=4 && segs_.empty() && b.gdp.in.mx7_scale < 0 && !prep.mode && !ns_projection()) {
+
+                asym::stripe->start(b.gdp.in,w.xq,rows,stream_);
+                bk::pdl_state().plain=1;
+            }
             if (fork) {
                 // With every expert on the card, run the whole routed branch beside the mixer.
                 // Otherwise route early. A solo CPU hand-off can still ring on the side stream.
                 const bool route_first = !m_.experts()->all_on_card();
+                static const bool joint=[](){auto p=std::getenv("NS_STAGE");return p && std::atoi(p)==1;}();
+                if(joint && route_first && b.b.kind==Kind::Sdsa && window && xq && !w.prompt &&
+                   !ns_projection() && !m_.tp2() && m_.slots()<=4 && !m_.adapters() && segs_.empty() &&
+                   b.sdsa.qkv.K==3072 && b.sdsa.qkv.rows==4608 && !b.sdsa.qkv.paired && rows>=1 && rows<=4){
+                    join.weight=b.sdsa.qkv.w;
+                    asym::join_qkv=&join;
+                }
                 const bool defer_send = route_first && !m_.adapters() && m_.slots() == 1 && m_.experts()->off_card() && !m_.experts()->peer();
                 const int32_t* ids = route_first ? moe_route(w, b.moe, w.xr, rows, true, defer_send) : nullptr;
                 cudaEventRecord(fork_ev_, stream_);
@@ -1095,9 +1413,9 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
                         moe_start(w, b.moe, w.xr, rows, true);
                     }
                     // Finish the routed branch on its own stream before joining the shared expert.
-                    const BlockWeights* nb = bi + 1 < blocks.size() ? &blocks[bi + 1] : nullptr;
-                    const Mx8* warm = !nb ? nullptr : nb->b.kind == Kind::Gdp ? &nb->gdp.in : nb->b.kind == Kind::Mlp ? &nb->up : &nb->sdsa.qkv;
-                    moe_finish(w, b.moe, rows, true, w.routed, warm);
+                    if (overlap) finish();
+                    if(early) combine();
+                    if(measure)asym::stripe->mark(7,stream_);
                 }
                 cudaEventRecord(join_ev_, side_);
                 if (defer_send) bk::pdl_state().plain = 1;
@@ -1110,8 +1428,11 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
         } else {
             step(mix, {}, 1);
         }
+        tap(taps, b.b.layer, w.xa, !fork && b.b.kind == Kind::Gdp);
         if (b.b.kind == Kind::Gdp) gdp(w, b, rows, window, xq != nullptr, cuts, !fork, parallel, repeat_gdp);
         else sdsa(w, b.sdsa, caches_[(size_t) b.state], w.xa, rows, pos, keys, w.upd, xq != nullptr, b.state, prompt_end);
+        if(asym::stripe)asym::stripe->check_join();
+        if(measure)asym::stripe->mark(6,stream_);
         pend = {w.upd, nullptr, b.attn.write, b.attn.retain};
         if (b.moe.layer < 0) {
             steer(bi);
@@ -1119,13 +1440,21 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
         }
         feed(b, b.moe.sh_up, b.moe.sh_down);
         if (fork) {
+            if(measure)asym::stripe->mark(8,stream_);
             cudaStreamWaitEvent(stream_, join_ev_, 0);
-            // The next residual kernel must follow the join as an ordinary launch.
-            bk::pdl_state().plain = 1;
-        }
-        const BlockWeights* nb = bi + 1 < blocks.size() ? &blocks[bi + 1] : nullptr;
-        const Mx8* warm = !nb ? nullptr : nb->b.kind == Kind::Gdp ? &nb->gdp.in : nb->b.kind == Kind::Mlp ? &nb->up : &nb->sdsa.qkv;
-        if (!fork) moe_finish(w, b.moe, rows, true, w.routed, warm);
+            if (overlap) bk::pdl_state().plain = 1;   // the next residual reads both streams
+            else if(eligible && (measure || early)){
+                if(measure)asym::stripe->mark(1,stream_);
+                if(!early)combine();
+                if(measure)asym::stripe->mark(2,stream_);
+                if(early)bk::pdl_state().plain=1;
+                bf16(w,b.moe.lat_up.w,E,768,w.latn,rows,w.routed,E);
+            } else {
+                bk::pdl_state().plain = 1;
+                finish();
+            }
+        } else finish();
+        if(measure)asym::stripe->mark(9,stream_);
         pend = {w.upd, w.routed, b.ffn.write, b.ffn.retain};
         steer(bi);
     }
@@ -1139,6 +1468,7 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
     }
     float* hn = window && segs_.empty() ? tap_ : w.hn;
     step({m_.readout(), m_.output_norm(), hn, nullptr}, {}, 1);
+    tap(taps, (int) g_.pattern.size(), hn);
     if (!segs_.empty()) {   // a batch window: each segment's taps to its session, every row's logits to the shared rows
         copy_rows_to_ptrs(w.hn, m_.batch().tap_row, rows, E, stream_);
         if (head > 0) mx8(w, m_.head(), w.hn, rows, m_.batch().logits);
@@ -1168,6 +1498,7 @@ bool Session::ensure_exact_logits(std::string& err) {
     return head_exact_;
 }
 
+thread_local int64_t ns_last_draw_position=-1;
 const int32_t* Session::draw(const model::DecodeRequest& r, int t0, int rows, cudaStream_t st, std::string& err,
                              bool* compact) {
     if (batch_logits_stale()) {
@@ -1201,6 +1532,7 @@ const int32_t* Session::draw(const model::DecodeRequest& r, int t0, int rows, cu
     // The next forward overwrites it. Keep the logits intact for fallback,
     // logprobs and masked redraws. Only decode_window owns the retry.
     const auto* logits = active_logits();
+    ns_last_draw_position=r.pos+t0;
     if (compact) {
         *compact = m_.slots() == 1 && m_.batch_rows() == 0 && !history_len_ &&
                    bk::try_sample_compact(logits, rows, g_.n_vocab, sp, pick_, w_.xa,

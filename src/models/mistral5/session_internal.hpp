@@ -19,6 +19,7 @@
 #include "basalt/model/batch_driver.hpp"
 #include "basalt/models/mistral5/kernels.hpp"
 #include "basalt/adapter/apply.hpp"
+#include "models/mistral5/dflash_taps.hpp"
 #include "models/mistral5/draft_batch_collect.hpp"
 #include "models/mistral5/model.hpp"
 #include "models/mistral5/prompt_pass.hpp"
@@ -118,7 +119,11 @@ struct Drafts {
     struct Anchor {
         int64_t pos = -1;
         int32_t token = -1;
-        void clear() { pos = -1; }
+        enum class Stage { Solo, InFlight, Ready, Verified };
+        Stage stage = Stage::Solo;
+        int steps = 0;
+        uint64_t batch_generation = 0;
+        void clear() { *this = {}; }
         bool matches(int64_t at, const int32_t* ids, int count) const {
             return pos == at && at > 0 && ids && count >= 1 && count <= 4 && ids[0] == token;
         }
@@ -131,6 +136,8 @@ struct Drafts {
 class Session;
 
 struct BatchScratch {
+    // The serving thread calls round_begin only on the leader, before planning any slot.
+    const Session* lookup_owner = nullptr;
     Work solo;
     Drafts draft;                 // its scratch only: each session keeps its io, its picks' log probabilities and its graphs
     float* lp = nullptr;          // row_logprobs' scratch for a session window
@@ -236,11 +243,21 @@ public:
     std::vector<CardExperts> experts_by_card() const override;
     bool expert_map(int64_t& total, std::vector<uint8_t>& homes, std::vector<uint32_t>& routed) override;
     int max_window() const override { return m_.drafts() > 0 ? m_.drafts() + 1 : 1; }
-    int max_verify_window() const override { return w_.R; }
+    bool shared_lookup() const { return m_.slots() == 2 && w_.R == kSoloRows && m_.drafts() >= kMaxDrafts; }
+    int max_verify_window() const override { return shared_lookup() ? kRows : w_.R; }
     int max_lookup_window() const override {
+        // Policy and request buffers are sized before the first round.
+        if (shared_lookup()) return w_.R;
         return m_.slots() == 1 && (m_.drafts() == kMaxDrafts || (m_.drafts() > 0 && !m_.tp2())) ? w_.R : max_window();
     }
+    model::Result round_begin(int running) override {
+        if (shared_lookup()) m_.batch().lookup_owner = running == 1 ? this : nullptr;
+        return {};
+    }
+    // Batch budgeting stays unchanged. Only the single-decoder path sizes a standalone verification.
     int window_limit(int64_t pos) const override {
+        if (shared_lookup() && (m_.batch().lookup_owner != this || pos < 0 || pos > m_.context() - w_.R))
+            return max_window();
         // Use only already mapped KV pages for extra lookup rows. Crossing a page belongs to the normal reservation.
         return max_lookup_window() > max_window() && pk_.growth(pos + w_.R) != 0 ? max_window() : 0;
     }
@@ -314,6 +331,9 @@ public:
     model::Result restore_checkpoint_cells(const std::vector<core::ConversationKv>& kv, int64_t captured,
                                            int64_t through) override;
     int batch_rows() const override { return m_.batch_rows(); }
+
+    // session_dflash.cpp: the kept rows' taps, before another window writes over them
+    model::Result decode_kept(model::ModelSession* const* sessions, const int* kept, int n) override;
 
     // session_mtp.cpp
     model::Result draft_begin(int32_t anchor, int64_t pos, int n) override;
@@ -390,7 +410,7 @@ private:
     bool evict_graphs(int64_t keep_keys = -1);
     // session.cpp
     void* alloc(size_t bytes, bool& ok);
-    bool settle(int64_t pos, std::string& err);
+    bool settle(int64_t pos, std::string& err, bool reuse_anchor = false);
     void running_view(core::RunningState& st) const;
     /// The cells of `positions` positions backed (and the state with the first): false with `err`, `refused` when the
     /// pool or the card is short (nothing changed).
@@ -449,7 +469,7 @@ private:
     bool prefill_step(const int32_t* tokens, const float* embeds, int& rows, int64_t pos0, bool& windows, std::string& err,
                       const model::PrefillCallbacks& callbacks, int progress_base, const model::PrefillRequest* request = nullptr,
                       const model::PrefillImageSpan* images = nullptr, int n_images = 0,
-                      const model::PrefillTextSpan* text = nullptr);
+                      const model::PrefillTextSpan* text = nullptr, int read_tokens = 0);
     void state_view(core::RunningState& view, float* state, float* conv, float* last) const;
     bool prompt_end(std::string& err, bool defer_peer = false);
     bool can_resize() const;
@@ -468,6 +488,24 @@ private:
     /// The checks before a chain of `n` drafts at `pos` (its state settled to pos): the drafts it can make (0: none).
     model::Result draft_ready(int64_t pos, int& n);
     void draft_rows(int rows, int n, int64_t keys);
+
+    // session_dflash.cpp: the block drafter, in the MTP block's place
+    /// The rows of a body call it taps: rows [row0, row0 + rows) to `to` on (null: none).
+    struct Taps {
+        uint16_t* to = nullptr;
+        int row0 = 0, rows = 0;
+    };
+    /// The rows' normed read `x` before sublayer `layer` ([rows][E] FP32, or BF16 with `bf16`) into its slot of the taps,
+    /// when it has one.
+    void tap(const Taps& t, int layer, const void* x, bool bf16 = false);
+    /// The first kept[i] rows of each session's last window into its rings. The windows share the taps: a session whose rows
+    /// another window's have replaced is passed over (its context starts over at its next draft), as is one already kept.
+    bool dflash_keep(Session* const* ss, const int* kept, int count, std::string& err);
+    /// The checks before a block of `n` drafts at `pos` (the state settled to pos): the drafts it can make (0: none).
+    model::Result dflash_ready(int64_t pos, int& n);
+    model::Result dflash_begin(int32_t anchor, int64_t pos, int n);
+    model::Result dflash_batch(model::ModelSession* const* peers, const int32_t* anchors, const int64_t* pos, const int* n, int count);
+    model::Result dflash_end(int32_t* ids, float* conf, int max_n, int& n);
 
     // session_tp2.cpp: --gpu-mode tensor; the second card's own buffers, streams and state (the first card's are the
     // session's own members)
@@ -596,14 +634,19 @@ private:
     float* lp_ = nullptr;
     float* tap_ = nullptr;                   // [w_.R][E] the last window's rows' final normed states
     float* h_last_ = nullptr;                // [E] the previous state, immediately before tap_
+    bool image_embeddings_ = false;
     int64_t win_pos_ = 0;                    // the last window's first position and rows (0 rows: settled)
     int win_rows_ = 0;
     bool win_inplace_ = false;   // the window's one row updated the kept states in place: settle has nothing to copy
     bool win_conv_inplace_ = false;   // a batch window's one row also advanced the convolution histories: settle has nothing to commit
     int win_row0_ = 0;                       // its first row in the window it shared with other sessions
+    uint64_t win_taps_ = 0;                  // its count among the windows that wrote the block drafter's taps
+    uint64_t kept_taps_ = 0;                 // the last of them whose rows went into the rings
     std::vector<int32_t> win_tok_;           // its tokens
     int64_t mtp_next_ = 0;                   // the MTP's caches hold the positions before it; h_last_ is the row before it
     Drafts ds_;
+    DflashState dfs_;                        // the block drafter's rings and what they hold
+    Taps taps_;                              // the rows it taps of the prompt chunk in hand
     int32_t *pick_ = nullptr, *pick_h_ = nullptr, *io_h_ = nullptr;
     cudaEvent_t stage_ev_[kStage] = {};
     uint64_t stage_n_ = 0;

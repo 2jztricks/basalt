@@ -66,6 +66,10 @@ void Runtime::slot_window_begin(int b, SlotWin& w, int limit) {
         return;
     }
     basalt::kernels::SamplerParams& sp = slot_sampling[(size_t) b];
+    // A peer session can advertise a wide decode_window while its shared
+    // batch still has only the ordinary rows. This also covers a KV retry.
+    if (bs.size() > 1 && o.gpus.mode == GpuMode::Peer && s.max_window() == 4 && !w.solo_lookup)
+        limit = std::min(limit, s.max_window());
     const int own_limit = s.window_limit(sl.p);
     const int room = (int) std::min<int64_t>({slot_context(b) - sl.p, limit, own_limit > 0 ? own_limit : INT64_MAX});
     const int most = std::min({s.max_window(), room, (int) std::size(sl.dr) + 1});

@@ -36,6 +36,7 @@ struct SlotWin {
     int sfx_skip_k = 0;      // and the proposals it held
     bool drafting = false;
     bool solo = true;
+    bool solo_lookup = false;   // granted before planning, never inferred from the final group size
     bool reading = false;    // the rows are prompt tokens the slot reads (BSlot::pend)
     bool headless = false;   // a reading window that asks for no head: no row of it is picked from
     bool emitted = false;    // the window's tokens are written (slot_window_emit)

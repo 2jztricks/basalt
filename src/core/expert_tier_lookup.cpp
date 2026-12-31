@@ -6,6 +6,11 @@
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/log.hpp"
 #include "expert_tier_internal.hpp"
+#include "basalt/core/on_device.hpp"
+#include "expert_swap_policy.hpp"
+
+#include <numeric>
+#include <tuple>
 
 #include <algorithm>
 #include <array>
@@ -18,6 +23,8 @@
 
 namespace basalt::core {
 
+#include "expert_tier_swaps.inl"
+
 const uint8_t* ExpertTier::blob_of(int layer, int e) const {
     const int32_t r = ram_idx_[(size_t) layer * n_expert_ + e];
     if (r >= 0) return ram_ptr(layer, e);
@@ -27,6 +34,7 @@ const uint8_t* ExpertTier::blob_of(int layer, int e) const {
 const uint8_t* ExpertTier::slot_ptr(int32_t slot) const {
     const int64_t nb = base_slots();
     if (slot < nb) {
+        if (!swap_.map.empty()) slot = swap_.map[(size_t) slot];
         const auto place = phys_.empty() ? slot : phys_[(size_t) slot];
         auto* p = cache_.device_slot(place);
         return p && !slot_prefix_.empty() ? p + slot_prefix_[place] : p;
@@ -38,6 +46,14 @@ const uint8_t* ExpertTier::slot_ptr(int32_t slot) const {
 
 void ExpertTier::apply(const Pending& p) {
     const size_t in = (size_t) p.layer * n_expert_ + p.expert;
+    if (p.spare >= 0) {
+        // Swap only the address translation. phys_ must stay sorted for VMM loans.
+        std::swap(swap_.map[p.slot], swap_.map[p.spare]);
+        if (p.victim >= 0) res_[(size_t) p.layer * n_expert_ + p.victim] = -1;
+        owner_[p.slot] = p.expert;
+        swap_.main_free.push_back(p.spare);
+    }
+    if (swap_.layers) finish_swap(0, p.layer, p.expert, p.victim, p.timer);
     res_[in] = p.slot;
     busy_[(size_t) p.slot] = 0;
     free_events_.push_back(p.event);
@@ -54,12 +70,18 @@ void ExpertTier::apply(const PeerMove& m) {
     core::PeerExperts* p = peers_[(size_t) m.card].get();   // m.slot is that card's local slot
     p->admit(m.layer, m.out, -1);
     p->admit(m.layer, m.in, m.slot);
+    if (m.logical >= 0) {
+        peer_owner_[m.logical] = m.in;
+        swap_.peer_free.push_back(m.old_slot);
+    }
+    if (swap_.layers) finish_swap(1, m.layer, m.in, m.out, m.timer);
     ram_idx_[base + m.out] = m.place;
     if (ram_idx_[base + m.in] >= 0) free_places_[(size_t) m.layer].push_back(ram_idx_[base + m.in]);
     ram_idx_[base + m.in] = -1;
     // A rebalanced expert moving from a main-card copy into the peer clears its main copy once resident on the peer.
     const int32_t ms = res_[base + m.in];
     if (ms >= 0) {
+        if (m.logical >= 0) busy_[ms] = 0;
         res_[base + m.in] = -1;
         if (!busy_[(size_t) ms] && owner_[(size_t) ms] == m.in) owner_[(size_t) ms] = -1;
     }
@@ -110,10 +132,23 @@ void ExpertTier::land(int layer) {
     peer_moves_.resize(keep);
 }
 
-void ExpertTier::land_all() {
+void ExpertTier::land_all(bool poll_swaps) {
     const bool bulk_ok = finish_bulk();
     if (!bulk_ok) tier_failed_ = true;
     if (!tier_failed_) issue(-1, kAllPieces);
+    if (poll_swaps && swap_.stage && !tier_failed_ && (!pending_.empty() || !peer_moves_.empty())) {
+        // The last target merge is ordered on copy_stream_ even for a peer-only batch.
+        // Leave both maps untouched if any transfer or reader is still outstanding.
+        const cudaError_t local = cudaStreamQuery(copy_stream_);
+        cudaError_t far = cudaSuccess;
+        if (!peer_moves_.empty()) {
+            OnDevice on(peers_[0]->device());
+            far = on.ok() ? cudaStreamQuery(peers_[0]->refill_stream()) : cudaErrorInvalidDevice;
+        }
+        if ((local == cudaSuccess || local == cudaErrorNotReady) && (far == cudaSuccess || far == cudaErrorNotReady)) {
+            if (local == cudaErrorNotReady || far == cudaErrorNotReady) return;
+        } else tier_failed_ = true;
+    }
     bool sync_ok = bulk_ok && !tier_failed_;
     for (const auto& [name, st] : std::array<std::pair<const char*, cudaStream_t>, 3>{
              {{"copy", copy_stream_}, {"out", out_stream_}, {"fetch", fetch_stream_}}}) {
@@ -158,7 +193,7 @@ void ExpertTier::land_all() {
     peer_moves_.clear();
 }
 
-void ExpertTier::settle(bool drain_restore) {
+void ExpertTier::settle(bool drain_restore, bool poll_swaps) {
     // Only a peer signaling completion on the primary card can defer its finish.
     // A host worker owns the other shares and must collect their rows itself.
     for (const auto& p : peers_) {
@@ -171,7 +206,7 @@ void ExpertTier::settle(bool drain_restore) {
     std::string err;
     if (!await_reads(err)) basalt::log::error(s_.area.c_str(), "%s", err.c_str());
     wait_stage_all();
-    land_all();
+    land_all(poll_swaps);
     if (drain_restore) finish_deferred_restore(/*cancel_queued=*/false);
 }
 
@@ -202,7 +237,17 @@ bool ExpertTier::lookup(int layer, const int32_t* ids, int k, Lookup& lk, std::s
         err = s_.name + ": lookup exceeds the reserved routing window";
         return false;
     }
-    land(layer);
+    if (swap_.count) {
+        for (int i = 0; i < k; ++i) {
+            if (ids[i] < 0 || ids[i] >= n_expert_) continue;
+            ++swap_.asks;
+            const int state = swap_.flight[(size_t) layer * n_expert_ + ids[i]];
+            if (state >= 3) ++swap_.out[state - 3];
+            else if (state) ++swap_.in[state - 1];
+        }
+    }
+    // A staged batch is published only by settle(), behind all its readers.
+    if (!swap_.stage) land(layer);
     if (tier_failed_) { err = s_.name + ": the VRAM expert tier could not be restored safely"; return false; }
     const uint64_t now = ++tick_;
     lk.k = k;

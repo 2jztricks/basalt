@@ -1,3 +1,9 @@
+#ifdef BASALT_NANO_R86
+#include <cstdio>
+#include <cstdlib>
+#include <sstream>
+#include <stdexcept>
+#endif  // BASALT_NANO_R86
 // src/models/mistral5/model.cpp - loads a Mistral 5 pack: the dense weights to the main card, the embedding to mapped host
 // memory, the context sized from what they leave, then the routed experts to core::ExpertTier, which keeps on the card as
 // many as the rest of it holds and the others in RAM.
@@ -42,6 +48,9 @@
 #include <cstdio>
 #include <iterator>
 
+#ifdef BASALT_NANO_R86
+namespace basalt::kernels {bool ns_gdp_pairs(uint8_t*,int,void*,size_t,bool&);}
+#endif  // BASALT_NANO_R86
 namespace basalt::models::mistral5 {
 namespace {
 
@@ -96,8 +105,15 @@ bool vmm_lazy_ok(const model::LoadRequest& req) {
 }  // namespace
 
 int verify_window_rows(const model::LoadRequest& req, int drafts) {
-    // A single slot drafting kMaxDrafts verifies kSoloRows rows on one card, on a tensor pair and beside a peer alike.
-    if (req.sessions <= 1 && drafts == kMaxDrafts &&
+#ifdef BASALT_NANO_R86
+    // Reserve a standalone verifier for either slot. The segmented work keeps its original stride.
+    if (req.sessions == 2 && drafts >= kMaxDrafts && req.gpus.mode == program::GpuMode::Peer &&
+        req.gpus.cards.size() == 2 && req.gpus.cards[0].device == 0 && req.gpus.cards[1].device == 1 &&
+        req.adapters.empty() && !req.reproducible && !req.kv_host_vmm && !req.diag_tier_frozen)
+        return kSoloRows;
+#endif
+    // A single slot drafting kMaxDrafts or more (a block) verifies kSoloRows rows on one card, on a tensor pair and beside a peer alike.
+    if (req.sessions <= 1 && drafts >= kMaxDrafts &&
         (req.gpus.mode == program::GpuMode::One || req.gpus.mode == program::GpuMode::Tensor ||
          req.gpus.mode == program::GpuMode::Peer))
         return kSoloRows;
@@ -127,7 +143,16 @@ Sizing size_start(const Geometry& g, KvFmt kv, bool mtp, int drafts, int64_t con
     const bool peer_auto = req.gpus.mode == program::GpuMode::Peer && automatic_placement(req);
     if (context > kDefaultContext && z.slots == 1 && (automatic_copies(req) || (peer_auto && vmm_lazy_ok(req))))
         z.lendable = vram_row * (uint64_t) (context - kDefaultContext);
-    const uint64_t state = slot_bytes(g, mtp, z.verify_rows);
+#ifdef BASALT_NANO_R86
+    // Keep a default-sized prefix per slot. With VMM the rest of the
+    // shared pool can hold evictable expert copies until a session grows.
+    // The full pool and non-evictable homes keep their original budgets.
+    const int64_t reserve = kDefaultContext * z.slots;
+    if (peer_auto && z.slots >= 2 && z.slots <= 4 && req.gpus.cards.size() == 2 &&
+        context > reserve && !kv_host_vmm && vmm_lazy_ok(req))
+        z.lendable = vram_row * (uint64_t) (context - reserve);
+#endif
+    const uint64_t state = slot_bytes(g, mtp, z.verify_rows, z.slots);
     const uint64_t state_slack = kv_host_vmm ? (uint64_t) z.slots * (4ull << 20) : 0;
     const uint64_t all_states = (uint64_t) z.slots * state + state_slack;
     z.pool = z.cells + all_states;
@@ -272,13 +297,15 @@ std::string read_draft_ids(int V, std::vector<int32_t>& ids, std::string& path, 
     return "";
 }
 
+uint64_t draft_rows_bytes(const Geometry& g, size_t ids) {
+    if (!ids) return 0;
+    const int64_t rows = draft_head_rows(g, ids);
+    return core::cuda_malloc_bytes(mx8_bytes(rows, g.n_embd)) + core::cuda_malloc_bytes((uint64_t) rows * 4) +
+           core::cuda_malloc_bytes((uint64_t) kDraftCtxRows * 4);
+}
+
 uint64_t draft_head_bytes(const Geometry& g, size_t ids) {
-    const int64_t rows = ids ? (int64_t) ids + kDraftCtxRows : (int64_t) g.n_vocab;
-    uint64_t sum = core::cuda_malloc_bytes(basalt::kernels::mx_screen_bytes((int) g.n_embd, rows));
-    if (ids)
-        sum += core::cuda_malloc_bytes(mx8_bytes(rows, g.n_embd)) + core::cuda_malloc_bytes((uint64_t) rows * 4) +
-               core::cuda_malloc_bytes((uint64_t) kDraftCtxRows * 4);
-    return sum;
+    return core::cuda_malloc_bytes(basalt::kernels::mx_screen_bytes((int) g.n_embd, draft_head_rows(g, ids))) + draft_rows_bytes(g, ids);
 }
 
 bool Mistral5Model::draft_vocab(std::string& err) {
@@ -323,7 +350,7 @@ bool Mistral5Model::draft_ctx(const int32_t* prompt, int64_t n, int32_t pick, vo
         draft_ctx_tp2(prompt, n, pick);
         return true;
     }
-    if (!dctx_.on() || !head_screen_[0]) return true;
+    if (!dctx_.on()) return true;
     const std::lock_guard<std::mutex> lock(dctx_mu_);
     const cudaStream_t s = (cudaStream_t) stream;
     if (prompt) {
@@ -346,7 +373,7 @@ bool Mistral5Model::draft_ctx(const int32_t* prompt, int64_t n, int32_t pick, vo
     if (cudaMemcpyAsync(dctx_ids_[0] + (at - dbase_), dctx_host_ + (at - dbase_), (size_t) k * 4, cudaMemcpyHostToDevice, s) != cudaSuccess)
         return false;
     kernels::gather_rows(head_[0].w, rb, dctx_ids_[0] + (at - dbase_), k, const_cast<uint8_t*>(dhead_[0].w) + at * rb, s);
-    basalt::kernels::mx_screen_pack_rows(dhead_[0].w, (int) head_[0].K, dhead_[0].rows, at, k, head_screen_[0], s);
+    if (head_screen_[0]) basalt::kernels::mx_screen_pack_rows(dhead_[0].w, (int) head_[0].K, dhead_[0].rows, at, k, head_screen_[0], s);
     return cudaMemcpyAsync(dmap_[0] + at, dctx_ids_[0] + (at - dbase_), (size_t) k * 4, cudaMemcpyDeviceToDevice, s) == cudaSuccess;
 }
 
@@ -484,6 +511,13 @@ bool Mistral5Model::moe(const std::string& b, int layer, core::LoadPlan& reads, 
 model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan& reads,
                                   std::vector<std::unique_ptr<model::ModelSession>>&) {
     if (req.paths.empty()) return {model::Status::Error, "mistral5: no model path"};
+    // The full residual belongs to the first device.
+    // The second device runs only peer experts and joined projection work.
+    int owner = -1;
+    if (req.sessions < 1 || req.sessions > 2 || req.gpus.mode != program::GpuMode::Peer || req.gpus.cards.size() != 2 ||
+        req.gpus.cards[0].device != 0 || req.gpus.cards[1].device != 1 ||
+        cudaGetDevice(&owner) != cudaSuccess || owner != 0 || !req.adapters.empty())
+        return {model::Status::Error, "mistral5: BreadChonk v4 requires one or two slots, GPU 0 with peer 1 and no extra adapters"};
     std::string err;
     const std::string& path = req.paths.front();
     if (!open_pack(path, pack_, err)) return {model::Status::Error, "mistral5: " + err};
@@ -493,9 +527,11 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
         pack_.geo.adapter_rank = std::max(1, bank_.max_rank());
     }
     flags_ = req;
-    // the MTP block's experts are the pack's last layer: without the drafter nothing reads them, so the tier leaves them out
-    // (idea from #3131 by Amekn)
-    if (pack_.geo.mtp_layers == 0 || req.spec < 2) pack_.experts.resize((size_t) pack_.geo.n_moe);
+    // the MTP block's experts are the pack's last layer: without the block nothing reads them, so the tier leaves them out
+    // (idea from #3131 by Amekn). The block drafter, which drafts in its place, routes none
+    const bool dflash = dflash_runs(req, !pack_.file.range("dflash2").empty());
+    const bool want_mtp = pack_.geo.mtp_layers > 0 && req.spec >= 2 && !dflash;
+    if (!want_mtp) pack_.experts.resize((size_t) pack_.geo.n_moe);
     cudaGetDevice(&device_);
     kv_ = req.kv == "int8" ? KvFmt::Int8 : KvFmt::Fp8;
     kv_host_vmm_ = req.kv_host_vmm && core::vmm::host_granularity() > 0;
@@ -544,7 +580,6 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
     }
     // Pack all dense weights into one 256-byte-aligned arena to avoid per-tensor 2 MiB CUDA allocation rounding.
     {
-        const bool want_mtp = g.mtp_layers > 0 && req.spec >= 2;
         std::string missing;
         dense_arena_bytes_ = dense_weight_bytes(pack_, want_mtp, missing);
         if (!missing.empty()) return fail(missing + " is missing");
@@ -599,7 +634,7 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
         }
     }
     // the MTP block: drafts with --spec 2 or more
-    if (g.mtp_layers > 0 && req.spec >= 2) {
+    if (want_mtp) {
         MtpWeights& m = mtp_w_[0];
         const std::string b = "mtp.";
         auto S = [&](const std::string& n, uint64_t f) { return small(b + n, f, reads, file, err); };
@@ -618,6 +653,13 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
             return fail("the draft head's 2-bit copy: " + std::to_string(basalt::kernels::mx_screen_bytes((int) E, dv) >> 20) + " MiB");
         basalt::log::info("basalt mistral5", "draft head: a 2-bit copy of its %lld rows, %.0f MiB", (long long) dv,
                           (double) basalt::kernels::mx_screen_bytes((int) E, dv) / (1 << 20));
+    }
+    // the block drafter in its place: its weights now, its scratch once the draft head's rows are on the card (attach)
+    if (dflash) {
+        dflash_ = std::make_unique<Dflash>();
+        if (!dflash_->load(pack_, err) || !draft_vocab(err)) return fail(err);
+        drafts_ = std::min(req.spec - 1, dflash_->drafts());
+        weight_bytes_ += Dflash::weight_bytes(pack_);
     }
     for (const ExpertLayer& el : pack_.experts)
         if (el.blob_bytes != (uint64_t) g.n_ff_exp * (g.n_latent / 32) * 17 + (uint64_t) g.n_latent * (g.n_ff_exp / 32) * 17)
@@ -653,7 +695,10 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
     // each beside). The start's placement leaves room for one slot's (continuous.md): the others' map as they run, out of
     // the expert tier's slots when the card is short (Session::ensure), unless the tier is frozen and cannot give any up:
     // then every slot's state is left free at the start.
-    const Sizing sz = size_start(g, kv_, mtp_, drafts_, want, req, pack_.experts, free_b);
+    Sizing sz = size_start(g, kv_, mtp_, drafts_, want, req, pack_.experts, free_b);
+    // the block drafter's scratch and a session's rings are allocated after the tier (attach), which keeps them free
+    const uint64_t dflash_work = dflash_ ? Dflash::work_bytes(dflash_->geo(), g, (int) draft_head().rows, std::max(sz.batch_rows, sz.verify_rows), sz.slots) : 0;
+    sz.need += dflash_work;
     slots_ = sz.slots;
     batch_rows_ = sz.batch_rows;
     verify_rows_ = sz.verify_rows;
@@ -662,8 +707,11 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
     reserve_mib_ = reserve.mib;
     basalt::log::info("basalt mistral5", "%d slot%s: KV pool %.0f MiB (cells %.0f%s, a slot's state %.0f), shared scratch %.0f MiB",
                       slots_, slots_ > 1 ? "s" : "", (double) kv_pool_[0].pool.budget() / 1048576.0, (double) cells / 1048576.0,
-                      kv_host_vmm_ ? " host-VMM" : "", (double) slot_bytes(g, mtp_, verify_rows_) / 1048576.0,
+                      kv_host_vmm_ ? " host-VMM" : "", (double) slot_bytes(g, mtp_, verify_rows_, slots_) / 1048576.0,
                       (double) batch_bytes(g, batch_rows_, verify_rows_, want) / 1048576.0);
+    if (dflash_)
+        basalt::log::info("basalt mistral5", "block drafter: DFlash 2, windows of %d rows, %.2f GiB of weights, %.0f MiB of scratch and rings",
+                          drafts_ + 1, (double) Dflash::weight_bytes(pack_) / (double) kGiB, (double) dflash_work / (double) kMiB);
     const uint64_t reserved = (uint64_t) reserve.mib * kMiB;
     if (need + reserved > free_b)
         return {model::Status::Error, core::refuse_settings(models::context_room_refusal(want, need + reserved, reserved, free_b))};
@@ -685,7 +733,7 @@ model::Result Mistral5Model::plan(const model::LoadRequest& req, core::LoadPlan&
                       (double) weight_bytes_ / (double) kGiB, (double) on_card / (double) kGiB,
                       (long long) (tier_->gpu_slots() / layers), g.n_expert, (double) tier_->ram_bytes() / (double) kGiB,
                       (double) V * E * 2 / (double) kGiB, embd_host_ ? "RAM" : "VRAM", (long long) ctx_,
-                      kv_name(kv_), mtp_ ? (", MTP drafts " + std::to_string(drafts_)).c_str() : "");
+                      kv_name(kv_), drafts_ ? ((dflash_ ? ", DFlash drafts " : ", MTP drafts ") + std::to_string(drafts_)).c_str() : "");
     return {};
 }
 
@@ -758,10 +806,44 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
     s.claims_per_row = kClaimsPerRow;
     s.victim_half_life = kVictimHalfLife;
     s.admit_margin = kAdmitMargin;
+#ifdef BASALT_NANO_R86
+    // Placement memory and hysteresis for the two-card tier. Defaults keep Wide's constants.
+    const auto placement = [](const char* name, int low, int high, int& value) {
+        const char* text = std::getenv(name);
+        if (!text) return;
+        char* end = nullptr;
+        const long n = std::strtol(text, &end, 10);
+        if (end == text || *end || n < low || n > high) throw std::runtime_error(std::string("invalid ") + name);
+        value = (int) n;
+    };
+    placement("NS_HEAT_HALF", 8, 8192, s.victim_half_life);
+    placement("NS_HEAT_MARGIN", 1, 64, s.admit_margin);
+    placement("NS_HEAT_USES", 1, 16, s.admit_uses);
+    placement("NS_HEAT_CLAIMS", 1, 1024, s.claims_per_row);
+#endif
     s.lead_copies = true;
     s.shared_ram_ok = true;  // pool replicas may share one canonical RAM expert region (ExpertTier gates it)
     if (layers == (int) std::size(kLayerSlotWeights) || layers == (int) std::size(kLayerSlotWeights) - 1)   // the drafter's block last
         s.layer_weights.assign(std::begin(kLayerSlotWeights), std::begin(kLayerSlotWeights) + layers);
+#ifdef BASALT_NANO_R86
+    // The block drafter has no expert layer of its own, so the tuned counts of the 28 target layers stand alone.
+    if ((layers == 29 || (dflash_ && layers == 28)) && req.gpus.cards.size() == 2 && (int) s.layer_weights.size()==layers) {
+        for(int i=0;i<28;i++) s.layer_weights[i]*=i<5?1.56f:(i==7||i==11||i==15||i==19||i==23||i==26?1.08f:0.73f);
+        if(layers==29)s.layer_weights[28]=1.91f;
+        if(const char* override_counts=std::getenv("NS_LAYER_COUNTS")){
+            std::istringstream input(override_counts);
+            int total=0;
+            for(int i=0;i<29;i++){
+                int n=0;
+                if(!(input>>n)||n<10||n>364)throw std::runtime_error("invalid layer counts");
+                total+=n;
+                if(i<layers)s.layer_weights[i]=static_cast<float>(n);
+            }
+            if(total!=2929)throw std::runtime_error("invalid total layer counts");
+        }
+        basalt::log::info(s.area.c_str(),"NS warm layers active");
+    }
+#endif  // BASALT_NANO_R86
     if (g.mtp_layers > 0 && layers == g.n_moe) {   // no drafter: the profile still ranks the drafter's layer too, which the tier drops
         s.profile_layers = g.n_moe + 1;
         s.profile_layer_lo = 0;
@@ -774,7 +856,14 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
     }
     s.sparse_down = true;
     // The final layer is the drafter. Its weights keep the pack layout.
-    if (resident_sectors(req)) s.mxfp4_sector_layers = g.n_moe;
+#ifdef BASALT_NANO_R86
+    if (slots_ >= 1 && slots_ <= 4 && req.gpus.cards.size() <= 2 && g.n_moe == 28 &&
+        ((mtp_ && layers == g.n_moe + 1) || (dflash_ && layers == g.n_moe && req.gpus.cards.size() == 2)) &&
+#else
+    if (slots_ == 1 && mtp_ && req.gpus.cards.size() <= 1 && g.n_moe == 28 && layers == g.n_moe + 1 &&
+#endif  // BASALT_NANO_R86
+        g.n_expert == 512 && g.n_used == 10 && (req.expert_cache <= 0 || req.diag_tier_frozen))
+        s.mxfp4_sector_layers = g.n_moe;
     if (req.gpus.cards.size() <= 1 && req.expert_cache <= 0 && !req.diag_tier_frozen &&
         req.diag_tier_ram < 0 && req.diag_tier_vram < 0)
         s.weight_home_copies = true;
@@ -801,17 +890,32 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
 }
 
 bool Mistral5Model::pack_paired_downs(int rank, std::string& err) {
-    if (slots_ > 1) return true;   // batch windows can exceed 32 rows; keep paired layout for solo windows
+    // The asymmetric FFN shards use the paired down layout. A four-slot
+    // service with four draft tokens has at most 4 * (4 + 1) rows.
+#ifdef BASALT_NANO_R86
+    if (slots_ > 1 && (tp2_ || slots_ > 4 || window_rows() > 32 || !std::getenv("NS_BRANCH"))) return true;
+#else
+    if (slots_ > 1) return true;
+#endif
     namespace mx = basalt::prefill::mxfp8;
+#ifdef BASALT_NANO_R86
+    const bool pack_gdp=!tp2_ && rank==0 && std::getenv("NS_DENSE") && std::atoi(std::getenv("NS_DENSE"))==1;
+    auto fits = [pack_gdp](const Mx8& m) {
+        if(pack_gdp && m.w && m.rows==18432 && m.K==3072)return mx::dense_paired_shape_fits(m.K,m.rows,m.w);
+#else
     auto fits = [](const Mx8& m) {
+#endif  // BASALT_NANO_R86
         if (!m.w || m.rows != 3072 || (m.K != 2048 && m.K != 4096 && m.K != 6144 && m.K != 12288)) return false;
         return mx::dense_paired_shape_fits(m.K, m.rows, m.w);
     };
     size_t max_b = 0;
     auto check_m = [&](const Mx8& m) {
-        if (fits(m)) max_b = std::max(max_b, mx8_bytes(m.rows, m.K));
+        if (fits(m)) max_b = std::max<size_t>(max_b, mx8_bytes(m.rows, m.K));
     };
     for (const BlockWeights& b : blocks_[rank]) {
+#ifdef BASALT_NANO_R86
+        if(pack_gdp && b.b.kind==Kind::Gdp)check_m(b.gdp.in);
+#endif  // BASALT_NANO_R86
         if (b.b.kind == Kind::Mlp) check_m(b.down);
         if (b.moe.layer >= 0) check_m(b.moe.sh_down);
     }
@@ -828,6 +932,16 @@ bool Mistral5Model::pack_paired_downs(int rank, std::string& err) {
     auto pack_m = [&](Mx8& m) {
         if (!ok || !fits(m)) return;
         bool packed = false;
+#ifdef BASALT_NANO_R86
+        if (m.rows==18432 && m.K==3072) {
+            if(!kernels::ns_gdp_pairs(const_cast<uint8_t*>(m.w),3072,scr,sb,packed)){
+                err="paired GDP pack failed";ok=false;return;
+            }
+            m.paired=packed;
+            if(packed) std::fprintf(stderr,"NS_DENSE GDP 3072x18432 paired\n");
+            return;
+        }
+#endif  // BASALT_NANO_R86
         if (!kernels::native_mxfp8_pairs(const_cast<uint8_t*>(m.w), (int) m.K, scr, sb, packed)) {
             err = "paired MXFP8 down pack failed";
             ok = false;
@@ -836,6 +950,9 @@ bool Mistral5Model::pack_paired_downs(int rank, std::string& err) {
         m.paired = packed;
     };
     for (BlockWeights& b : blocks_[rank]) {
+#ifdef BASALT_NANO_R86
+        if(pack_gdp && b.b.kind==Kind::Gdp)pack_m(b.gdp.in);
+#endif  // BASALT_NANO_R86
         if (b.b.kind == Kind::Mlp) pack_m(b.down);
         if (b.moe.layer >= 0) pack_m(b.moe.sh_down);
     }
@@ -928,6 +1045,10 @@ model::Result Mistral5Model::attach(const model::LoadRequest& req, std::vector<s
         if (cudaDeviceSynchronize() != cudaSuccess || !zeroed) return {model::Status::Error, "mistral5: the verify head's copy failed"};
     }
     if (!shared_init(err)) return {model::Status::Error, "mistral5: " + err};
+    if (dflash_) {
+        const DflashTarget target{embedding(), &draft_head(), draft_map(), pack_.geo.n_vocab};
+        if (!dflash_->init(target, pack_.geo, std::max(batch_rows_, verify_rows_), slots_, err)) return {model::Status::Error, "mistral5: " + err};
+    }
     for (int i = 0; i < slots_; ++i) {
         auto s = make_session(*this, err);
         if (!s) return {model::Status::Error, "mistral5: " + err};

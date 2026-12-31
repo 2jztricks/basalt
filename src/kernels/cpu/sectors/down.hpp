@@ -1,8 +1,7 @@
-// MXFP4 down projection. Each plan belongs to one activation row.
+// MXFP4 x Q8_0. The input belongs to one ReLU-squared row. No predicted masks.
 #pragma once
 #include <immintrin.h>
 #include "planes.hpp"
-#include "basalt/platform/compiler.hpp"
 #include <algorithm>
 #include <bit>
 namespace basalt::kernels::cpu::sectors {
@@ -17,194 +16,101 @@ inline void store(uint8_t* p, __m256i x) {
 // Rearrange all nibbles even if an exponent falls outside the fast path. The
 // caller can then undo the whole operation without a second copy of the model.
 bool arrange(uint8_t* plane) {
-    alignas(64) uint8_t tmp[kTile];
-    int outside = 0;
-    const __m128i lo = _mm_set1_epi8(15);
-    for (int tile = 0; tile < kTiles; ++tile, plane += kTile) {
-        for (int b = 0; b < 128; ++b) {
-            uint8_t* lane = tmp + (b & 1) * kParity;
-            uint8_t* scale = lane + (b >> 1) * 64;
-            uint8_t* qs = lane + 4096 + (b >> 1) * 1024;
-            for (int t = 0; t < 32; t += 4) {
-                __m256i x[4];
-                for (int i = 0; i < 4; ++i) {
-                    const int r = (t & 16) * 2 + ((t + i) & 15) / 2 + 8 * (i & 1);
-                    const uint8_t* p = plane + r * kStride + 17 * b;
-                    const uint8_t* q = p + 16 * kStride;
-                    scale[r] = *p;
-                    scale[r + 16] = *q;
-                    outside |= unsigned(*p - 48) > 122u;
-                    outside |= unsigned(*q - 48) > 122u;
-                    __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 1));
-                    __m128i d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(q + 1));
-                    __m128i even = _mm_or_si128(_mm_and_si128(lo, a), _mm_andnot_si128(lo, _mm_slli_epi16(d, 4)));
-                    __m128i odd = _mm_or_si128(_mm_and_si128(lo, _mm_srli_epi16(a, 4)), _mm_andnot_si128(lo, d));
-                    x[i] = _mm256_set_m128i(odd, even);
+    std::unique_ptr<uint8_t[]> tmp(new uint8_t[kPlane]);
+    int outside=0;
+    for(int rb=0;rb<6;rb++)for(int b=0;b<128;b++){
+        auto* ex=tmp.get()+rb*16384+b*128;
+        auto* dest=tmp.get()+98304+rb*262144+b*2048;
+        for(int t=0;t<64;t++) {
+            const int r=64*(t/32)+32*(t&1)+((t/2)&15);
+            const auto* p=plane+(rb*128+r)*kStride+b*17;
+            const auto* q=p+16*kStride;
+            ex[r]=*p;ex[r+16]=*q;
+            outside|=(unsigned(*p-48)>122u)||(unsigned(*q-48)>122u);
+            for(int j=0;j<16;j++){
+                dest[t+j*64]=uint8_t((p[j+1]&15)|(q[j+1]<<4));
+                dest[t+j*64+1024]=uint8_t((p[j+1]>>4)|(q[j+1]&240));
+            }
+        }
+    }
+    std::memcpy(plane,tmp.get(),kPlane);
+    return !outside;
+}
+
+// Decode the nonnegative Q8 row once per expert row. Index the active coordinates by the same
+// 32-product block as the file. The two logical dot lanes then select alternating groups of eight.
+void prepare(const uint8_t* input, Plan& plan) {
+    plan.valid=false;
+    const auto zero=_mm256_setzero_si256();
+    for(int b=0;b<128;b++){
+        const auto* src=input+34*b;
+        uint16_t hd;
+        std::memcpy(&hd,src,sizeof hd);
+        if(hd>0x4400u)return;
+        if(!hd){plan.mask[b]=0;continue;}
+        const auto r=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(src+2));
+        if(_mm256_movemask_epi8(r))return;
+        plan.mask[b]=~uint32_t(_mm256_movemask_epi8(_mm256_cmpeq_epi8(r,zero)));
+        _mm256_store_si256(reinterpret_cast<__m256i*>(plan.x[b]),r);
+        plan.adjust[b]=std::bit_cast<uint32_t>(_mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(hd))))-(128u<<23);
+    }
+    plan.valid=true;
+}
+void apply(const uint8_t* plane,const Plan& plan,float* dst,int lo,int hi){
+    const auto lut=_mm256_broadcastsi128_si256(_mm_setr_epi8(0,1,2,3,4,6,8,12,0,-1,-2,-3,-4,-6,-8,-12));
+    const auto nibble=_mm256_set1_epi8(15);
+    for(int r=lo&~63;r<hi;r+=64){
+        // One 32-byte sector holds two nibbles per byte for all 64 outputs.
+        const auto* base=plane+98304+(r>>7)*262144+32*((r>>6)&1);
+        const auto* scales=plane+(r>>7)*16384+(r&127);
+        alignas(64) __m512 sum[32][4];
+        for(int j=0;j<32;j++){
+            const uint32_t use=(j&1)?0xff00ff00u:0x00ff00ffu;
+            auto s0=_mm512_setzero_ps(),s1=s0,s2=s0,s3=s0;
+            for(int b=j>>1;b<128;b+=16){
+                // Hint only active coordinates in the next block of this dot lane.
+                if (b + 16 < 128) {
+                    const auto* next = base + (b + 16) * 2048;
+                    for (unsigned bits = plan.mask[b + 16] & use; bits; bits &= bits - 1)
+                        _mm_prefetch(reinterpret_cast<const char*>(next + 64 * std::countr_zero(bits)), _MM_HINT_T0);
                 }
-                __m256i t0 = _mm256_unpacklo_epi16(x[0], x[1]), t1 = _mm256_unpackhi_epi16(x[0], x[1]);
-                __m256i t2 = _mm256_unpacklo_epi16(x[2], x[3]), t3 = _mm256_unpackhi_epi16(x[2], x[3]);
-                store(qs + 2 * t,       _mm256_unpacklo_epi32(t0, t2));
-                store(qs + 2 * t + 64,  _mm256_unpackhi_epi32(t0, t2));
-                store(qs + 2 * t + 128, _mm256_unpacklo_epi32(t1, t3));
-                store(qs + 2 * t + 192, _mm256_unpackhi_epi32(t1, t3));
+                unsigned active=plan.mask[b]&use;
+                if(!active)continue;
+                auto low=_mm512_setzero_si512(),high=low;
+                const auto* group=base+b*2048;
+                // 16 * 127 * 12 = 24384. Neither the signed product nor the partial sum can overflow.
+                do {
+                    const unsigned k=std::countr_zero(active);
+                    const auto w=_mm256_load_si256(reinterpret_cast<const __m256i*>(group+64*k));
+                    const auto x=_mm512_set1_epi16(short(plan.x[b][k]));
+                    const auto a=_mm256_shuffle_epi8(lut,_mm256_and_si256(w,nibble));
+                    const auto d=_mm256_shuffle_epi8(lut,_mm256_and_si256(_mm256_srli_epi16(w,4),nibble));
+                    low=_mm512_add_epi16(low,_mm512_mullo_epi16(x,_mm512_cvtepi8_epi16(a)));
+                    high=_mm512_add_epi16(high,_mm512_mullo_epi16(x,_mm512_cvtepi8_epi16(d)));
+                    active&=active-1;
+                }while(active);
+                const auto adj=_mm512_set1_epi32((int)plan.adjust[b]);
+                const auto* ex=reinterpret_cast<const __m128i*>(scales+b*128);
+                const auto scale=[&](int i){return _mm512_castsi512_ps(_mm512_add_epi32(_mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm_load_si128(ex+i)),23),adj));};
+                const auto a0=_mm512_srai_epi32(_mm512_slli_epi32(low,16),16);
+                const auto a1=_mm512_srai_epi32(_mm512_slli_epi32(high,16),16);
+                s0=_mm512_fmadd_ps(scale(0),_mm512_cvtepi32_ps(a0),s0);
+                s1=_mm512_fmadd_ps(scale(1),_mm512_cvtepi32_ps(a1),s1);
+                s2=_mm512_fmadd_ps(scale(2),_mm512_cvtepi32_ps(_mm512_srai_epi32(low,16)),s2);
+                s3=_mm512_fmadd_ps(scale(3),_mm512_cvtepi32_ps(_mm512_srai_epi32(high,16)),s3);
             }
+            sum[j][0]=s0;sum[j][1]=s1;sum[j][2]=s2;sum[j][3]=s3;
         }
-        std::memcpy(plane, tmp, kTile);
-    }
-    return outside == 0;
-}
-
-// Each parity has eight independent dot lanes. Preserve the increasing order
-// of nonzero terms in every lane. Reuse the same address after a skipped term.
-inline void append(Plan& p, int* used, int a, unsigned k, int g, uint32_t u, uint32_t adjust) {
-    // Missing halves may reread the other half, since their input is zero.
-    const unsigned off0 = k * 1024u + (unsigned((u & 65535u) == 0) << 9);
-    const unsigned off1 = k * 1024u + (unsigned((u >> 16) != 0) << 9);
-    p.terms[a][g][used[g]] = {off0 | (off1 << 16), u, adjust};
-    used[g] += u != 0;
-}
-
-// A half scale can be zero even with nonzero bytes after underflow.
-void prepare(const uint8_t* input, Plan& p) {
-    uint32_t signs = 0;
-    p.valid = false;
-    for (int a = 0; a < 2; ++a) {
-        int used[8] = {};
-        for (unsigned k = 0; k < 64; ++k) {
-            const uint8_t* b = input + 34 * (2 * k + a);
-            uint16_t d;
-            std::memcpy(&d, b, sizeof d);
-            if (d == 0) continue;
-            if (d > 0x4400u) return;
-            uint32_t adjust = std::bit_cast<uint32_t>(_mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(d)))) - (128u << 23);
-            for (int g = 0; g < 8; ++g) {
-                const uint32_t u = load32(b + 2 + 4 * g);
-                signs |= u;
-                append(p, used, a, k, g, u, adjust);
-            }
-        }
-        std::memcpy(p.used[a], used, sizeof used);
-    }
-    p.valid = !(signs & 0x80808080u);
-}
-
-// The first operand of dpbusd is unsigned. A capped squared ReLU can use all
-// 256 levels. Form the plan directly, retaining the scale in FP32.
-bool prepare_relu2(const float* hidden, Plan& p) {
-    p.valid = false;
-    for (int a = 0; a < 2; ++a) {
-        int used[8] = {};
-        for (unsigned k = 0; k < 64; ++k) {
-            const float* x = hidden + 32 * (2 * k + a);
-            const __m512 lo = _mm512_loadu_ps(x);
-            const __m512 hi = _mm512_loadu_ps(x + 16);
-            // Unsigned bit order rejects negatives and non-finite inputs even
-            // when the caller flushes subnormals. Accept either signed zero.
-            const auto bits = [](__m512 v) {
-                const auto u = _mm512_castps_si512(v);
-                return _mm512_maskz_mov_epi32(_mm512_cmpneq_epi32_mask(u, _mm512_set1_epi32(INT32_MIN)), u);
-            };
-            const uint32_t top = _mm512_reduce_max_epu32(_mm512_max_epu32(bits(lo), bits(hi)));
-            if (top > std::bit_cast<uint32_t>(256.f)) return false;
-            if (!top) continue;
-            const float peak = std::bit_cast<float>(top);
-            // With E8M0 in [48,170], d >= 2^-23 keeps even the smallest
-            // bit of d * 2^(E-128) normal. Keep Q8_0 for smaller blocks.
-            const bool tiny = peak < 255.f * 0x1p-23f;
-            const float levels = tiny ? 127.f : 255.f;
-            float d = peak / levels;
-            if (tiny) {
-                d = _cvtsh_ss(_cvtss_sh(d, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
-                if (d == 0.f) continue;
-            }
-            const __m512 inv = _mm512_set1_ps(levels / peak);
-            const auto codes = [inv](__m512 v) {
-                constexpr int rn = _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC;
-                return _mm512_cvtusepi32_epi8(_mm512_cvt_roundps_epi32(_mm512_mul_ps(v, inv), rn));
-            };
-            alignas(32) uint32_t words[8];
-            _mm256_store_si256(reinterpret_cast<__m256i*>(words), _mm256_set_m128i(codes(hi), codes(lo)));
-            const uint32_t adjust = std::bit_cast<uint32_t>(d) - (128u << 23);
-            for (int g = 0; g < 8; ++g) append(p, used, a, k, g, words[g], adjust);
-        }
-        std::memcpy(p.used[a], used, sizeof used);
-    }
-    p.valid = true;
-    return true;
-}
-
-struct Pair { __m512 a, b; };
-inline Pair plus(Pair x, Pair y) { return {_mm512_add_ps(x.a, y.a), _mm512_add_ps(x.b, y.b)}; }
-BASALT_FORCEINLINE void add_term(Pair& sum, const uint8_t* lane, const Entry& entry, int g, int half, __m512i order) {
-    const auto lut = _mm512_broadcast_i32x4(_mm_setr_epi8(0,1,2,3,4,6,8,12,0,-1,-2,-3,-4,-6,-8,-12));
-    const auto nibble = _mm512_set1_epi8(15);
-    const auto zero = _mm512_setzero_si512();
-    const unsigned pos = entry.index;
-    const uint8_t* weights = lane + 4096 + 64 * g;
-    auto low = _mm512_load_si512(weights + (pos & 65535u));
-    auto high = _mm512_load_si512(weights + (pos >> 16));
-    const auto w = _mm512_permutex2var_epi16(low, order, high);
-    const auto u = _mm512_set1_epi32((int) entry.input);
-    const auto adj = _mm512_set1_epi32((int) entry.adjust);
-    const auto* s = reinterpret_cast<const __m128i*>(lane + ((pos >> 4) & 4032) + 32 * half);
-    const auto e0 = _mm512_cvtepu8_epi32(_mm_load_si128(s));
-    const auto e1 = _mm512_cvtepu8_epi32(_mm_load_si128(s + 1));
-    const auto d0 = _mm512_castsi512_ps(_mm512_add_epi32(_mm512_slli_epi32(e0, 23), adj));
-    const auto d1 = _mm512_castsi512_ps(_mm512_add_epi32(_mm512_slli_epi32(e1, 23), adj));
-    const auto l = _mm512_shuffle_epi8(lut, _mm512_and_si512(w, nibble));
-    const auto h = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(w, 4), nibble));
-    const auto dot0 = _mm512_dpbusd_epi32(zero, u, l);
-    const auto dot1 = _mm512_dpbusd_epi32(zero, u, h);
-    sum.a = _mm512_fmadd_ps(d0, _mm512_cvtepi32_ps(dot0), sum.a);
-    sum.b = _mm512_fmadd_ps(d1, _mm512_cvtepi32_ps(dot1), sum.b);
-}
-
-inline Pair product(const uint8_t* lane, const Entry* list, int n, int g, int half, __m512i order) {
-    Pair sum{_mm512_setzero_ps(), _mm512_setzero_ps()};
-    // Peel an odd first term so the paired loads keep the original FMA order.
-    int i = 0;
-    if (n & 1) add_term(sum, lane, list[i++], g, half, order);
-    for (; i < n; i += 2) {
-        // append redirects an empty low pair to the live high half.
-        // Issue one hint per future entry and keep the final four pairs unchanged.
-        if (i + 9 < n) {
-            const auto* w = lane + 4096 + 64 * g;
-            _mm_prefetch(reinterpret_cast<const char*>(w + (list[i + 8].index & 65535u)), _MM_HINT_T0);
-            _mm_prefetch(reinterpret_cast<const char*>(w + (list[i + 9].index & 65535u)), _MM_HINT_T0);
-        }
-        add_term(sum, lane, list[i], g, half, order);
-        add_term(sum, lane, list[i + 1], g, half, order);
-    }
-    return sum;
-}
-
-void apply(const uint8_t* plane, const Plan& p, float* dst, int lo, int hi) {
-    for (int r = lo & ~31; r < hi; r += 32) {
-        const int half = (r >> 5) & 1;
-        const uint8_t* tile = plane + (r >> 6) * kTile;
-        // Pair 16-bit halves for each output into a 4-byte VNNI lane.
-        const auto order = _mm512_add_epi16(_mm512_set1_epi16(short(half * 16)),
-            _mm512_setr_epi32(0x200000, 0x220002, 0x240004, 0x260006, 0x280008, 0x2a000a, 0x2c000c, 0x2e000e,
-                              0x210001, 0x230003, 0x250005, 0x270007, 0x290009, 0x2b000b, 0x2d000d, 0x2f000f));
-        Pair sums[8];
-        for (int g = 0; g < 8; ++g) {
-            Pair a = product(tile, p.terms[0][g], p.used[0][g], g, half, order);
-            Pair b = product(tile + kParity, p.terms[1][g], p.used[1][g], g, half, order);
-            sums[g] = plus(a, b);
-        }
-        // Keep the same 4, 2, 1 reduction tree under profile-guided compilation.
-        const Pair even = plus(plus(sums[0], sums[4]), plus(sums[2], sums[6]));
-        const Pair odd = plus(plus(sums[1], sums[5]), plus(sums[3], sums[7]));
-        sums[0] = plus(even, odd);
-        if (r >= lo && r + 32 <= hi) {
-            _mm512_storeu_ps(dst + r, sums[0].a);
-            _mm512_storeu_ps(dst + r + 16, sums[0].b);
-        } else {
-            alignas(64) float block[32];
-            _mm512_store_ps(block, sums[0].a);
-            _mm512_store_ps(block + 16, sums[0].b);
-            const int start = std::max(lo, r), end = std::min(hi, r + 32);
-            std::memcpy(dst + start, block + (start - r), (end - start) * sizeof(float));
+        for(int d=16;d;d>>=1)
+            for(int j=0;j<d;j++)
+                for(int q=0;q<4;q++)sum[j][q]=_mm512_add_ps(sum[j][q],sum[j+d][q]);
+        if(r>=lo&&r+64<=hi){
+            for(int q=0;q<4;q++)_mm512_storeu_ps(dst+r+16*q,sum[0][q]);
+        }else{
+            alignas(64) float row[64];
+            for(int q=0;q<4;q++)_mm512_store_ps(row+16*q,sum[0][q]);
+            const int a=std::max(r,lo),z=std::min(hi,r+64);
+            std::memcpy(dst+a,row+(a-r),(z-a)*sizeof(float));
         }
     }
 }

@@ -2,6 +2,7 @@
 #include "basalt/core/expert_tier.hpp"
 
 #include "basalt/core/loader.hpp"
+#include "basalt/core/peer_experts.hpp"
 #include "basalt/ggml/ggml.h"
 #include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/kernels/cpu/mxfp4_avx512.hpp"
@@ -24,8 +25,13 @@ bool ExpertTier::init_mxfp4_sectors(int target_layers, std::string& err) {
 bool ExpertTier::plan_mxfp4(int target_layers, std::string& err, core::LoadPlan* reads,
                             std::function<void(int)>& on_layer) {
     using namespace kernels::cpu::sectors;
-    if (target_layers < 1 || target_layers >= n_layers_ || s_.n_embd != 768 || s_.n_ff != 4096 ||
-        homes_.file || !homes_.main || !cover_ || homes_.peer || !peers_.empty() || split_stage() || s_.shared_pool ||
+    // A peer owns the GPU homes. Its copies can be rearranged only at attach,
+    // after reads have completed and before replaceable copies are populated.
+    const bool peer_planes = peers_.size() == 1 && !lead_on_ && homes_.main == 0 && !peer_compact_ &&
+        homes_.peer > 0 && homes_.peer + cover_ == n_expert_ && n_expert_ == 512 && (n_layers_ == 29 || n_layers_ == 28) && target_layers == 28;
+    if (peer_planes && reads) return true;
+    if (target_layers < 1 || target_layers > n_layers_ || (target_layers == n_layers_ && !peer_planes) || s_.n_embd != 768 || s_.n_ff != 4096 ||
+        homes_.file || (!peer_planes && (!homes_.main || homes_.peer || !peers_.empty())) || !cover_ || split_stage() || s_.shared_pool ||
         s_.diag_tier_ram >= 0 || s_.diag_tier_vram >= 0 || !fmt_at_.empty() ||
         !pool_ || pool_->active_workers() < 2 || !kernels::cpu::cpu_avx512_ok())
         return true;
@@ -49,6 +55,14 @@ bool ExpertTier::plan_mxfp4(int target_layers, std::string& err, core::LoadPlan*
             s_.layers[(size_t) l].blob_bytes != f.bytes) return true;
         for (int e = 0; e < n_expert_; ++e) {
             const int32_t slot = res_[(size_t) l * n_expert_ + e];
+            if (peer_planes) {
+                auto* peer = peers_[0]->slot_ptr(l, e);
+                const bool on_host = ram_idx_[size_t(l) * n_expert_ + e] >= 0;
+                if ((peer != nullptr) == on_host || slot >= 0) return true;
+                if (peer) plan.device.push_back(const_cast<uint8_t*>(peer) + kPlane);
+                else plan.host.push_back(ram_ptr(l, e) + kPlane);
+                continue;
+            }
             if ((slot >= 0) == pinned(l, e)) return true;   // require exactly one private home
             auto* p = slot >= 0 ? const_cast<uint8_t*>(slot_ptr(slot)) : ram_ptr(l, e);
             if (!p) return true;
@@ -87,12 +101,19 @@ bool ExpertTier::plan_mxfp4(int target_layers, std::string& err, core::LoadPlan*
         return true;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    if (!plan.apply(*pool_, false)) {
+    const auto apply = [&](bool inverse) {
+        if (!peer_planes) return plan.apply(*pool_, inverse);
+        int old = 0;
+        if (cudaGetDevice(&old) != cudaSuccess || cudaSetDevice(peers_[0]->device()) != cudaSuccess) return false;
+        const bool ok = plan.apply(*pool_, inverse);
+        return cudaSetDevice(old) == cudaSuccess && ok;
+    };
+    if (!apply(false)) {
         err = "arranging resident MXFP4 experts";
         return false;
     }
     if (plan.rejected.load(std::memory_order_relaxed)) {
-        if (!plan.apply(*pool_, true)) {
+        if (!apply(true)) {
             err = "restoring resident MXFP4 experts";
             return false;
         }

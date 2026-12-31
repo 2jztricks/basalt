@@ -124,6 +124,10 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/cublas.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/python_env.cmake)
 
 # BASALT_MODELS: which models this build contains (all by default).
+if(NOT BASALT_MODELS STREQUAL "mistral5")
+  message(FATAL_ERROR "This peer V3 build requires -DBASALT_MODELS=mistral5")
+endif()
+add_compile_definitions(BASALT_NANO_R86=1)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/models.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/flag_table.cmake)
 
@@ -183,6 +187,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/tests_host.cmake)
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/cpu_prefill_libs.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/tests_prefill_cpu.cmake)
+
 # Sources compiled together, and the standard library as one precompiled header: after every target.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/batches.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/precompiled_header.cmake)

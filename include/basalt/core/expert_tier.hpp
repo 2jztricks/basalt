@@ -259,7 +259,10 @@ public:
     void promote(int layer, const Lookup& lk);
 
     /// The copies under way land: every expert is in its place. A prompt reads the places, so it comes first.
-    void settle(bool drain_restore = true);
+    void settle(bool drain_restore = true, bool poll_swaps = false);
+    bool configure_swaps(int target_layers, std::string& err);
+    void reserve_main_swaps();
+    void finish_swap_window();
     /// Resident sources without stamping or promoting. All null for a file-only expert.
     struct Source {
         const uint8_t* dev = nullptr;
@@ -421,6 +424,7 @@ private:
         int layer, expert, slot, event;
         int out = -1, place = -1;
         int stage = -1;
+        int spare = -1, victim = -1, timer = -1;
     };
     /// A promotion whose copies wait for an idle bus: the home's bytes out to `home_to` (on the out stream), then `src`
     /// into `dst` once they are out.
@@ -440,6 +444,7 @@ private:
         uint64_t in_bytes, out_bytes, out_off = 0, in_off = 0;
         int64_t in_mark = -1;   ///< the second card's mark behind its last piece
         int card = 0;           ///< the second card the slot is on
+        int logical = -1, old_slot = -1, timer = -1;
     };
     /// Issues what is left of `layer`'s queued copies (>= 0), then up to `pieces` pieces of the others, oldest first:
     /// the main card's and the second card's.
@@ -448,7 +453,26 @@ private:
     void issue_peer(int layer, int pieces);
     /// The copies queued for `layer` (or every layer) land: the experts take their places.
     void land(int layer);
-    void land_all();
+    void land_all(bool poll_swaps);
+    struct SwapClock { cudaEvent_t start = nullptr, end = nullptr; bool used = false; };
+    struct SwapState {
+        int stage = 0, layers = 0;
+        bool cost = false, count = false, reserved = false;
+        std::vector<int32_t> main_free, peer_free, map;
+        std::vector<uint8_t> flight;   // 1/2 incoming on main/peer, 3/4 retiring
+        std::vector<SwapClock> timers[2];
+        double ms[2]{};
+        uint64_t windows = 0, asks = 0, in[2]{}, out[2]{}, landed[2]{}, full[2]{};
+    } swap_;
+    std::pair<int, int> cold_swap(bool peer) const;
+    void compact_swaps(const std::vector<int64_t>& keep);
+    void reserve_peer_move(int32_t slot);
+    void time_swap(int card, int& timer, bool start);
+    void finish_swap(int card, int layer, int in, int out, int timer);
+    void close_swap_clocks();
+    bool swap_busy(int layer, int e) const {
+        return !swap_.flight.empty() && swap_.flight[(size_t) layer * n_expert_ + e] != 0;
+    }
     void apply(const Pending& p);
     void apply(const PeerMove& m);
     /// A layer split's stage: each stage opens a tier of its own on the card that runs its layers.
@@ -563,7 +587,7 @@ private:
     /// Pick a fitting VRAM victim by recency or use, returning its stamp in best. Exact swaps must preserve size.
     /// A nonzero recent_span boosts recent hits. A stamp of tick_ protects the current lookup.
     int32_t oldest_slot(int layer, bool homes_too, uint64_t& best, uint64_t need_bytes = 0, uint64_t recent_span = 0,
-                        const int32_t* logical = nullptr, const uint8_t* prompt_hits = nullptr) const;
+                        const int32_t* logical = nullptr, const uint8_t* prompt_hits = nullptr, bool base_only = false) const;
     /// Byte capacity of a main-card slot (exact multi-class size when base_cap_ is active, else layer max blob_bytes).
     uint64_t slot_cap(int layer, int32_t slot) const;
     /// Computes per-layer base slot counts (weighted by layer_weights when copies-only + weighted, else uniform per_layer).

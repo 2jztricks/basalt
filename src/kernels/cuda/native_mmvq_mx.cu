@@ -1,3 +1,6 @@
+#include <cstdio>
+#include <stdexcept>
+#include <string>
 // src/kernels/cuda/native_mmvq_mx.cu - native_mmvq for MXFP8 (type 46) and BF16 (type 30) rows on tensor cores, against
 // the Q8_1 activations of every other native_mmvq type (see include/basalt/kernels/native_mmvq.hpp).
 //
@@ -798,6 +801,123 @@ void check_packed(int n_in, int ncols) {
 
 }  // namespace
 
+namespace {
+// Two 256-thread groups, two BF16 matrix rows each. Each 256-thread
+// group uses the original six ordered pairs per lane. Keep MXFP8 and
+// BF16 operands distinct, even when they came from the same layer.
+__device__ __forceinline__ void ns_narrow(const float* x, const uint16_t* w, float* dst,
+                                         int stride, int cols, int base, float* scratch) {
+    const int tid=threadIdx.x, group=tid>>8, t=tid&255, lane=t&31;
+    const int r0=base+2*group;
+    float acc[8]={};
+#pragma unroll 2
+    for(int q=0;q<6;++q) {
+        const int i=t+256*q;
+        const uint32_t first=reinterpret_cast<const uint32_t*>(w)[r0*1536+i];
+        const uint32_t second=reinterpret_cast<const uint32_t*>(w)[(r0+1)*1536+i];
+#pragma unroll
+        for(int k=0;k<4;++k) {
+            const float2 a=k<cols ? reinterpret_cast<const float2*>(x)[1536*k+i] : make_float2(0.f,0.f);
+            acc[k]=__fmaf_rn(__uint_as_float(first<<16),a.x,acc[k]);
+            acc[k]=__fmaf_rn(__uint_as_float(first&0xffff0000u),a.y,acc[k]);
+            acc[k+4]=__fmaf_rn(__uint_as_float(second<<16),a.x,acc[k+4]);
+            acc[k+4]=__fmaf_rn(__uint_as_float(second&0xffff0000u),a.y,acc[k+4]);
+        }
+    }
+    // Same 16,8,4,2,1 butterfly as the native BF16 multi-row kernel.
+#pragma unroll
+    for (int d=16;d>=8;d>>=1)
+#pragma unroll
+        for(int i=0;i<8;i++) acc[i]+=__shfl_xor_sync(0xffffffffu,acc[i],d);
+#pragma unroll
+    for (int d=4;d;d>>=1) {
+#pragma unroll
+        for(int i=0;i<d;i++) {
+            const bool upper=(lane&d)!=0;
+            const float a=upper?acc[i+d]:acc[i];
+            const float b=upper?acc[i]:acc[i+d];
+            acc[i]=a+__shfl_xor_sync(0xffffffffu,b,d);
+        }
+    }
+    float* tmp=scratch+group*72;
+    if(lane<8) tmp[lane*9+(t>>5)]=acc[0];
+    __syncthreads();
+    if(t<8 && (t&3)<cols) {
+        float v[8];
+#pragma unroll
+        for(int i=0;i<8;++i)v[i]=__fadd_rn(tmp[t*9+i],0.f);
+        float lo=__fadd_rn(__fadd_rn(v[0],v[4]),__fadd_rn(v[2],v[6]));
+        float hi=__fadd_rn(__fadd_rn(v[1],v[5]),__fadd_rn(v[3],v[7]));
+        dst[(t&3)*stride+r0+(t>>2)]=__fadd_rn(lo,hi);
+    }
+}
+template<int Style>
+__global__ void __launch_bounds__(512,2) ns_joined_kernel(const uint8_t* wide, const uint32_t* codes,
+          const float* original, const uint16_t* narrow, float* y, float* z, int ny, int nz, int cols) {
+    __shared__ float tmp[8*16*17];
+    __shared__ uint32_t cached[Style==3 ? 4*864 : 1];
+    pdl_launch_dependents();
+    pdl_wait();
+    const int wide_n=ny/16, end=wide_n+nz/4;
+    if constexpr(Style==3) {
+        for(int i=threadIdx.x;i<cols*864;i+=512)cached[i]=codes[i];
+        __syncthreads();
+    }
+    for(int job=blockIdx.x;job<end;job+=gridDim.x) {
+        if(job>=wide_n) {
+            ns_narrow(original,narrow,z,nz,cols,(job-wide_n)*4,tmp);
+            break;
+        }
+        mx_mmvq_stage<46,1,16,false,16,false,(Style==3)>(
+            wide,Style==3 ? cached:codes,y,3072,cols,864,ny,job*16,0,threadIdx.x,tmp);
+        if constexpr(Style==1)break;
+        if(job+(int)gridDim.x<end)__syncthreads();
+    }
+}
+// Audit only. The two-card experiment uses one session, one main stream and
+// two disjoint output buffers. Timing has no audit kernels or counter updates.
+__device__ float ns_expect[4*(18432+144)];
+__device__ unsigned long long ns_counts[3][8][3];
+template<bool Save>
+__global__ void ns_verify_projection(float* y,float* z,int ny,int nz,int cols,int style) {
+    pdl_wait();
+    const int n=(ny+nz)*cols, shape=(ny==18432?0:4)+cols-1;
+    const int i=blockDim.x*blockIdx.x+threadIdx.x;
+    if(i>=n)return;
+    const float value=i<ny*cols ? y[i] : z[i-ny*cols];
+    if constexpr(Save)ns_expect[i]=value;
+    else {
+        auto* counts=ns_counts[style-1][shape];
+        if(!i){atomicAdd(counts,1ULL);atomicAdd(counts+1,(unsigned long long)n);}
+        if(__float_as_uint(value)!=__float_as_uint(ns_expect[i]))atomicAdd(counts+2,1ULL);
+    }
+}
+}
+void ns_join_report() {
+    unsigned long long h[3][8][3]={};
+    if(cudaMemcpyFromSymbol(h,ns_counts,sizeof h)!=cudaSuccess) {
+        fprintf(stderr,"NS joined audit unavailable\n");return;
+    }
+    for(int s=0;s<3;s++)for(int k=0;k<8;k++)
+        fprintf(stderr,"NS compare style=%d out=%d width=%d calls=%llu values=%llu diff=%llu\n",
+            s+1,k<4?18432:4608,1+(k&3),h[s][k][0],h[s][k][1],h[s][k][2]);
+}
+void ns_join(const uint8_t* w,const void* q,const float* x,const uint16_t* b,float* y,float* z,
+             int ny,int nz,int cols,int mode,bool audit,void* stream) {
+    auto st=static_cast<cudaStream_t>(stream);
+    const auto* codes=static_cast<const uint32_t*>(q);
+    dim3 checks((unsigned)((cols*(ny+nz)+255)/256));
+    if(audit) launch_pdl(ns_verify_projection<true>,checks,dim3(256),0,st,y,z,ny,nz,cols,0);
+    for(int i=audit?1:mode; i<=(audit?3:mode); ++i) {
+        dim3 grid(i==1 ? ny/16+nz/4:168);
+        auto kernel=i==1 ? ns_joined_kernel<1> : i==2 ? ns_joined_kernel<2> : ns_joined_kernel<3>;
+        launch_pdl(kernel,grid,dim3(512),0,st,w,codes,x,b,y,z,ny,nz,cols);
+        if(audit)launch_pdl(ns_verify_projection<false>,checks,dim3(256),0,st,y,z,ny,nz,cols,i);
+    }
+    auto rc=cudaGetLastError();
+    if(rc!=cudaSuccess)throw std::runtime_error(std::string("joined projection: ")+cudaGetErrorString(rc));
+}
+
 size_t native_mxfp8_packed_bytes(int n_in, int ncols) {
     check_packed(n_in, ncols);
     return (size_t) (n_in / 32) * (size_t) ((ncols + 7) / 8) * 288;
@@ -828,6 +948,39 @@ void native_mxfp8_mmvq_packed(const void* weights, const void* packed, float* y,
     if (e != cudaSuccess) basalt::throw_runtime("native MXFP8 packed MMVQ launch: %s", cudaGetErrorString(e));
 }
 
+#ifdef BASALT_NANO_R86
+bool ns_gdp_pairs(uint8_t* weights, int n_in, void* scratch, size_t bytes, bool& packed) {
+    packed = false;
+    if(n_in!=3072)return false;
+    const size_t size = 18432ull * (size_t) (n_in / 128) * kMxBlock;
+    if (!scratch || bytes < size + sizeof(unsigned)) return true;
+    auto* dst = static_cast<uint8_t*>(scratch);
+    auto* flag = reinterpret_cast<unsigned*>(dst + size);
+    if (cudaMemset(flag, 0, sizeof(unsigned)) != cudaSuccess) return false;
+    pair_layout<<<dim3(1152, (unsigned) (n_in / 256)), 256>>>(weights, dst, n_in, flag);
+    unsigned invalid = 1;
+    if (cudaGetLastError() != cudaSuccess ||
+        cudaMemcpy(&invalid, flag, sizeof(unsigned), cudaMemcpyDeviceToHost) != cudaSuccess)
+        return false;
+    if (invalid) return true;
+    if (cudaMemcpy(weights, dst, size, cudaMemcpyDeviceToDevice) != cudaSuccess) return false;
+    packed = true;
+    return true;
+}
+
+
+void ns_gdp_product(const uint8_t* w,const void* xq,float* y,int ncols,void* stream) {
+    const auto* x=static_cast<const uint32_t*>(xq);
+    const auto s=static_cast<cudaStream_t>(stream);
+    if(ncols<=8)
+        launch_pdl(mx_mmvq_kernel<46,1,16,false,16,3072,true>,dim3(1152),dim3(512),0,s,w,x,y,3072,18432,18432,ncols);
+    else if(ncols<=16)
+        launch_pdl(mx_mmvq_kernel<46,2,16,false,16,0,true>,dim3(1152),dim3(512),0,s,w,x,y,3072,18432,18432,ncols);
+    else
+        launch_pdl(mx_mmvq_kernel<46,4,8,false,16,0,true>,dim3(1152),dim3(256),0,s,w,x,y,3072,18432,18432,ncols);
+    if(const cudaError_t e=cudaGetLastError();e!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(e));
+}
+#endif  // BASALT_NANO_R86
 bool native_mxfp8_pairs(uint8_t* weights, int n_in, void* scratch, size_t bytes, bool& packed) {
     packed = false;
     if (n_in != 2048 && n_in != 4096 && n_in != 6144 && n_in != 12288) return true;
@@ -884,7 +1037,13 @@ bool native_mxfp8_full32(const uint8_t* w, const void* xq, float* y, int K, int 
         return false;
     const auto s = static_cast<cudaStream_t>(stream);
     const auto* x = static_cast<const uint32_t*>(xq);
+#ifdef BASALT_NANO_R86
+    if (K==3072 && paired && rows==18432) {
+        product32<3072,true,16>(w,x,y,rows,scratch,s);
+    } else if (K == 3072 && !paired && rows >= 2048 && rows <= 262144) {
+#else
     if (K == 3072 && !paired && rows >= 2048 && rows <= 262144) {
+#endif  // BASALT_NANO_R86
         product32<3072, false, 16>(w, x, y, rows, scratch, s);
     } else if (rows == 3072 && K == 1536 && !paired) {
         product32<1536, false, 8>(w, x, y, rows, scratch, s);

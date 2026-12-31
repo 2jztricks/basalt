@@ -13,11 +13,13 @@
 #include "basalt/model/memory_plan.hpp"
 #include "basalt/spec/draft_ctx.hpp"
 #include "basalt/models/mistral5/kernels.hpp"
+#include "models/mistral5/dflash.hpp"
 #include "models/mistral5/pack.hpp"
 #include "models/mistral5/tp_experts.hpp"
 #include "models/mistral5/tp_worker.hpp"
 #include "models/mistral5/vision.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -122,12 +124,17 @@ public:
     // `rank`: the card of a --gpu-mode tensor pair (0 the main card); one card and peer use rank 0 only.
     const std::vector<BlockWeights>& blocks(int rank = 0) const { return blocks_[rank]; }
     const MtpWeights* mtp(int rank = 0) const { return mtp_ ? &mtp_w_[rank] : nullptr; }
+    /// The block drafter, which drafts in the MTP block's place (mtp() is null then); null: none runs.
+    Dflash* dflash() const { return dflash_.get(); }
+    /// The window whose rows the drafter's window taps hold (every session's windows write them): a count, one a window.
+    uint64_t taps_window() const { return taps_window_; }
+    uint64_t next_taps_window() { return ++taps_window_; }
     const uint16_t* embedding() const { return embd_dev_; }
     const uint16_t* embedding_host() const { return embd_host_; }   ///< null when the table is in VRAM
     uint8_t* gdp_input_scratch() const { return gdp_scratch_; }
     const Mx8& head(int rank = 0) const { return head_[rank]; }
-    /// The MTP block's head: the rows of the draft vocabulary's tokens (draft_map: a row's token), else the whole head
-    /// (draft_map null).
+    /// The drafter's head (the MTP block's or the block drafter's): the rows of the draft vocabulary's tokens (draft_map: a
+    /// row's token), else the whole head (draft_map null).
     const Mx8& draft_head(int rank = 0) const { return dmap_[rank] ? dhead_[rank] : head_[rank]; }
     const int32_t* draft_map(int rank = 0) const { return dmap_[rank]; }
     const uint8_t* head_screen(int rank = 0) const { return head_screen_[rank]; }
@@ -148,7 +155,7 @@ public:
     uint64_t kv_host_bytes() const { return kv_host_bytes_; }   ///< every slot's cells in host memory at the full context
     int device(int rank = 0) const { return rank == 0 ? device_ : dev1_; }
     const model::LoadRequest& flags() const { return flags_; }
-    int drafts() const { return drafts_; }   ///< the MTP's drafts after an anchor (0: no drafting)
+    int drafts() const { return drafts_; }   ///< the drafter's drafts after an anchor (0: no drafting)
     core::ExpertTier* tier() const { return tier_.get(); }
     bool grow_expert_copies(std::string& err) const;
     TierExperts* experts() const { return experts_.get(); }
@@ -166,11 +173,11 @@ public:
     /// The slots a start runs (--max-running): each a session; with more than one, their windows batch.
     int slots() const { return slots_; }
     /// The rows of a batch window (every running slot's draft window side by side, at least a session window's kRows, at
-    /// most kBatchCap); 0 with one slot. The experts' hand-off (TierExperts) and the peer's take this many rows.
+    /// most kBatchCap); 0 with one slot. Standalone verification can be wider.
     int batch_rows() const { return batch_rows_; }
     /// The rows a window of any kind holds at most: the hand-off's size.
-    int window_rows() const { return batch_rows_ ? batch_rows_ : verify_rows_; }
-    /// The rows of a session's verification window (kSoloRows for a single slot drafting kMaxDrafts, else kRows).
+    int window_rows() const { return std::max(batch_rows_, verify_rows_); }
+    /// The rows available to decode_window, independent of the segmented batch cap.
     int verify_rows() const { return verify_rows_; }
     /// What every session shares: one stream (so a slot's work never runs beside another's on the shared buffers), the
     /// prompt path, the batch window's scratch and graphs. Made with the first session.
@@ -296,6 +303,8 @@ private:
     std::vector<BlockWeights> blocks_[2];
     MtpWeights mtp_w_[2];
     bool mtp_ = false;
+    std::unique_ptr<Dflash> dflash_;
+    uint64_t taps_window_ = 0;
     bool kv_host_vmm_ = false;
     int drafts_ = 0;
     std::vector<void*> dev_[2];
@@ -357,7 +366,7 @@ std::string& tensor_link_mode();
 std::unique_ptr<model::ModelSession> make_session(Mistral5Model& model, std::string& err);
 /// The device bytes of a position's cells (every cache's, side by side) and of a slot's own state and graphs.
 uint64_t cell_bytes(const Geometry& g, KvFmt kv, bool mtp);
-uint64_t slot_bytes(const Geometry& g, bool mtp, int rows);
+uint64_t slot_bytes(const Geometry& g, bool mtp, int rows, int slots);
 /// The device bytes of the batch window's shared scratch for `rows` rows (0: none).
 /// The second tensor rank needs draft state but no row_logprobs scratch.
 uint64_t batch_bytes(const Geometry& g, int rows, int verify_rows, int64_t context, bool need_lp = true, bool tensor = false);
@@ -389,11 +398,15 @@ core::ExpertTier::Reserve tier_reserve(const Sizing& sizing);
 /// expert slots the tier opens with (or the `expert_cache` the user gave).
 uint64_t vhead_bytes(const Geometry& g, const std::vector<ExpertLayer>& experts, const Sizing& sizing,
                      int expert_cache, uint64_t free, uint64_t reserve);
-/// The MTP head's draft-vocabulary token list (--draft-vocab FILE, else the shipped one; none or no list: empty, the whole
+/// The draft head's draft-vocabulary token list (--draft-vocab FILE, else the shipped one; none or no list: empty, the whole
 /// head), cut to a multiple of 16, with the list's `path` and a `note` on a list skipped. A non-empty return is the error.
 std::string read_draft_ids(int n_vocab, std::vector<int32_t>& ids, std::string& path, std::string& note);
-/// The device bytes the MTP head takes beside the weights: the draft head's rows, their map and the spare rows' staging
-/// (`ids` tokens in the list, 0 for the whole head, which takes no rows of its own) and the 2-bit copy of its rows.
+/// The draft head's rows for a list of `ids` tokens: its tokens and the spare rows, or the whole vocabulary (0).
+inline int64_t draft_head_rows(const Geometry& g, size_t ids) { return ids ? (int64_t) ids + kDraftCtxRows : (int64_t) g.n_vocab; }
+/// The device bytes a draft head takes beside the weights: its rows, their map and the spare rows' staging (`ids` tokens in
+/// the list, 0 for the whole head, which takes no rows of its own). The block drafter's head is these.
+uint64_t draft_rows_bytes(const Geometry& g, size_t ids);
+/// The device bytes the MTP head takes beside the weights: draft_rows_bytes and the 2-bit copy of its rows.
 uint64_t draft_head_bytes(const Geometry& g, size_t ids);
 /// The dry run (--gpu-plan's memory section): the main card's start and, in gpu-mode peer, the experts' blocks on the others.
 void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p);

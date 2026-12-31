@@ -1,6 +1,7 @@
 // src/models/mistral5/session.cpp - a Mistral 5 session's buffers, the settling of a window's kept rows, make_session and
 // session_bytes.
 #include "models/mistral5/session_internal.hpp"
+#include "stripe.hpp"
 
 #include "basalt/core/alloc_granule.hpp"
 #include "basalt/core/device_take.hpp"
@@ -16,6 +17,10 @@
 #include <algorithm>
 #include <exception>
 
+#ifdef BASALT_NANO_R86
+#include <cstdlib>
+namespace basalt::kernels { void ns_join_report(); }
+#endif
 namespace basalt::models::mistral5 {
 namespace bk = basalt::kernels;
 
@@ -157,7 +162,7 @@ struct Own {
 };
 
 template <class A>
-void lay_own(Own& o, const Geometry& g, int rows, A&& a) {
+void lay_own(Own& o, const Geometry& g, int rows, int slots, A&& a) {
     const int64_t E = g.n_embd, cc = g.gdp.conv_cols(), ab = (int64_t) g.gdp.heads * (1 + g.gdp.n);
     const int ng = g.gdp_layers();
     auto f = [&](int64_t n) { return (float*) a((size_t) n * 4); };
@@ -167,7 +172,7 @@ void lay_own(Own& o, const Geometry& g, int rows, A&& a) {
     // the raw projection survives and a partial commit prepares it again.
     o.rec_in = f((int64_t) ng * kSoloRows * cc);
     o.rec_ab = f((int64_t) ng * rows * ab);
-    if (rows != kSoloRows) o.logits = f((int64_t) rows * g.n_vocab);   // multiple sessions retain independent logits
+    if (slots > 1 || rows != kSoloRows) o.logits = f((int64_t) rows * g.n_vocab);   // multiple sessions retain independent logits
     // Place the previous row immediately before this window for a single MTP history pass.
     o.h_last = f((rows + 1) * E);
     o.pick = (int32_t*) a(sizeof(int32_t) * 2 * rows);
@@ -203,10 +208,10 @@ void lay_draft_own(Drafts& d, A&& a) {
     d.lp = (float*) (d.io + Drafts::kScores);
 }
 // The bytes of a session's fixed region.
-uint64_t fixed_bytes(const Geometry& g, bool mtp, int rows) {
+uint64_t fixed_bytes(const Geometry& g, bool mtp, int rows, int slots) {
     Bump b;
     Own o;
-    lay_own(o, g, rows, b);
+    lay_own(o, g, rows, slots, b);
     if (mtp) {
         Drafts d;
         lay_draft_own(d, b);
@@ -248,8 +253,8 @@ uint64_t cell_bytes(const Geometry& g, KvFmt kv, bool mtp) {
     return sum;
 }
 
-uint64_t slot_bytes(const Geometry& g, bool mtp, int rows) {
-    return fixed_bytes(g, mtp, rows) + (64ull << 20);   // and its windows' graphs
+uint64_t slot_bytes(const Geometry& g, bool mtp, int rows, int slots) {
+    return fixed_bytes(g, mtp, rows, slots) + (64ull << 20);   // and its windows' graphs
 }
 
 // The batched drafter's rows (BatchScratch::dr), `rows` at most.
@@ -424,12 +429,16 @@ Session::~Session() {
         return;
     }
     if (stream_) cudaStreamSynchronize(stream_);
+#ifdef BASALT_NANO_R86
+    if (std::getenv("NS_JOIN_VERIFY")) bk::ns_join_report();
+#endif
     m_.unregister_session(this);
     if (backed_ > 0 || pk_.backed() > 0) pk_.trim(0, m_.kv_pool());
     for (cudaEvent_t& e : stage_ev_)
         if (e) cudaEventDestroy(e);
     graphs_.clear();
     ds_.graphs.clear();
+    asym::release(this);
     for (void* p : bufs_) cudaFree(p);
     for (void* p : pinned_) cudaFreeHost(p);
 }
@@ -490,11 +499,11 @@ bool Session::init(std::string& err) {
         if (mtp) mtp_cache_ = SdsaCache{(uint8_t*) at[2 * caches_.size()], (uint8_t*) at[2 * caches_.size() + 1], KvFmt::Bf16, cs_, 0};
     }
     // the state: one fixed region, backed with the first position (its pages zeroed; settle(0) clears the states)
-    uint8_t* fixed = (uint8_t*) pk_.add_fixed(fixed_bytes(g_, mtp, w_.R), err);
+    uint8_t* fixed = (uint8_t*) pk_.add_fixed(fixed_bytes(g_, mtp, w_.R, m_.slots()), err);
     if (!fixed) return false;
     Bump b{fixed, 0};
     Own o;
-    lay_own(o, g_, w_.R, b);
+    lay_own(o, g_, w_.R, m_.slots(), b);
     if (mtp) {
         const Drafts& d = m_.batch().draft;
         ds_.w = d.w, ds_.cat = d.cat, ds_.x = d.x, ds_.res = d.res, ds_.screen = d.screen;
@@ -503,7 +512,7 @@ bool Session::init(std::string& err) {
     gs_ = o.gs, gs_win_ = o.gs_win, gconv_ = o.gconv, rec_in_ = o.rec_in, rec_ab_ = o.rec_ab;
     rec_conv_ = rec_in_ + (size_t) g_.gdp_layers() * kRows * g_.gdp.conv_cols();
     gs_floats_ = (size_t) g_.gdp_layers() * g_.gdp.heads * kGdpV * kGdpK;
-    logits_ = w_.R == kSoloRows ? w_.scores : o.logits;
+    logits_ = o.logits ? o.logits : w_.scores;
     lp_ = m_.batch().lp, tap_ = o.h_last + g_.n_embd, h_last_ = o.h_last, pick_ = o.pick;
     void* h = nullptr;
     if (cudaHostAlloc(&h, (size_t) kStage * 3 * w_.R * 4 + kSoloRows * 4, cudaHostAllocDefault) != cudaSuccess) {
@@ -522,6 +531,7 @@ bool Session::init(std::string& err) {
         ds_.io_h = (int32_t*) h;
         ds_.lp_h = (float*) (ds_.io_h + Drafts::kScores);
     }
+    if (m_.dflash() && !m_.dflash()->open(dfs_, err)) return false;
     draws_.init(g_.n_vocab, [this](size_t bytes) {
         bool k = true;
         return alloc(bytes, k);
@@ -529,6 +539,21 @@ bool Session::init(std::string& err) {
     prompt_ = &m_.prompt();
     if (cudaStreamSynchronize(stream_) != cudaSuccess) {
         err = "the session's setup failed";
+        return false;
+    }
+    try {
+        asym::prepare(m_, this);
+        if (!asym::stripe || asym::owner != &m_)
+            throw std::runtime_error("BreadChonk v4 requires R86 peer projections.");
+        int device = -1;
+        cudaPointerAttributes residual{};
+        if (cudaGetDevice(&device) != cudaSuccess || device != 0 ||
+            cudaPointerGetAttributes(&residual, w_.streams) != cudaSuccess ||
+            residual.type != cudaMemoryTypeDevice || residual.device != device)
+            throw std::runtime_error("BreadChonk v4 residuals must reside on GPU 0");
+        std::fprintf(stderr, "BreadChonk v4 R86 session initialized primary=0 helper=1 slots=%d graft=none\n", int(m_.slots()));
+    } catch (const std::exception& e) {
+        err = e.what();
         return false;
     }
     m_.register_session(this);
@@ -543,7 +568,7 @@ int64_t Session::keys_of(int64_t last) const {
 
 // The last window's first `kept` rows (its position says how many) into the kept DeltaProduct states, and the MTP
 // block's caches of the positions whose next token is now known.
-bool Session::settle(int64_t pos, std::string& err) {
+bool Session::settle(int64_t pos, std::string& err, bool reuse_anchor) {
     if (m_.tp2()) return settle_tp2(pos, err);
     ds_.cached_anchor.clear();
     // This gate precedes the prompt, decode, batch and draft writes.
@@ -559,6 +584,7 @@ bool Session::settle(int64_t pos, std::string& err) {
         batch_logits_ = nullptr;
         win_rows_ = 0;
         mtp_next_ = 0;
+        dfs_.reset(0);
         cudaMemsetAsync(gs_, 0, gs_floats_ * 4, stream_);
         cudaMemsetAsync(gconv_, 0, (size_t) g_.gdp_layers() * (g_.gdp.conv - 1) * g_.gdp.conv_cols() * 4, stream_);
         return true;
@@ -581,7 +607,9 @@ bool Session::settle(int64_t pos, std::string& err) {
     const GdpShape& gs = g_.gdp;
     const int64_t cc = gs.conv_cols();
     const int stride = win_rows_ > kRows ? kSoloRows : kRows;
-    const int64_t from = std::max(mtp_next_, win_pos_ - 1), to = win_pos_ + n - 1;   // [from, to)
+    const int64_t to = win_pos_ + n - 1;
+    // Only the predecessor is real in a native chain. Leave multi-row history untouched.
+    const int64_t from = reuse_anchor && n == 1 ? to : std::max(mtp_next_, win_pos_ - 1);
     // For solo partial-acceptance windows, GDP state/conv commit uses disjoint buffers from mtp_history(w_, ...),
     // so overlap GDP commit on side_ beside mtp_history on stream_.
     const bool fork = !win_inplace_ && n < win_rows_ && win_rows_ <= kRows && m_.mtp() && from < to &&
@@ -604,7 +632,10 @@ bool Session::settle(int64_t pos, std::string& err) {
         drain.st = side_;
     }
     try {
-        if (n < win_rows_ && stride > kRows) {
+        const bool replay=asym::grid_mode() && !win_conv_inplace_ && n<win_rows_ && win_rows_<=4 && stride==kRows &&
+              gs.heads==24 && gs.n==3 && gs.conv==4 && cc==16896 && g_.gdp_layers()==32 && m_.slots()==1 && !m_.tp2();
+        if (replay) asym::replay_grid(rec_in_,rec_conv_,rec_ab_,gs_,gconv_,32,n,gst);
+        else if (n < win_rows_ && stride > kRows) {
             // A wide partial window needs only the accepted prefix. Recreate the
             // prepared columns before replacing any layer's convolution history.
             // Its decay and beta values have already been computed by the window.
@@ -630,7 +661,7 @@ bool Session::settle(int64_t pos, std::string& err) {
             if (!ok(cudaMemcpyAsync(gs_, gs_win_, gs_floats_ * 4, cudaMemcpyDeviceToDevice, gst), "state copy"))
                 return false;
         }
-        if (!win_conv_inplace_) gdp_conv_commit(rec_in_, cc, (int64_t) stride * cc, gconv_, g_.gdp_layers(), n, gs, gst);
+        if (!replay && !win_conv_inplace_) gdp_conv_commit(rec_in_, cc, (int64_t) stride * cc, gconv_, g_.gdp_layers(), n, gs, gst);
         if (fork && !ok(cudaEventRecord(join_ev_, side_), "join record")) return false;
         if (m_.mtp()) {
             // the rows whose next token is known: the row before the window (h_last_) and the kept rows but the last
@@ -659,6 +690,11 @@ bool Session::settle(int64_t pos, std::string& err) {
                 drain.st = nullptr;
             }
             mtp_next_ = to;
+        }
+        Session* self = this;
+        if (!dflash_keep(&self, &n, 1, err)) {
+            stale_ = true;
+            return false;
         }
     } catch (const std::exception& e) {
         err = e.what();

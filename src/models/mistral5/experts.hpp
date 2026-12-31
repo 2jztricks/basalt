@@ -89,6 +89,8 @@ public:
     bool all_on_card() const;
     /// Whether step 0 of solo MTP drafting should wait on RAM experts through the doorbell.
     bool draft_ram_step0() const;
+    /// Use the full off-card hand-off on every MTP row, including batched proposals.
+    bool draft_ram_all() const;
     /// Layer l's device table: n_expert blob addresses on the card, 0 off it.
     const unsigned long long* tab(int l) const;
 

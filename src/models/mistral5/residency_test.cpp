@@ -151,7 +151,17 @@ int main() {
     std::vector<uint64_t> seen;
     test_peer_window();
     test_decode_plan();
-    for (int64_t bucket : {1024, 2048, 8192, 16384, 262144}) {
+    using basalt::models::mistral5::choice_log_offset;
+    for (int cap : {4, 8, 32, 128}) {
+        const auto stride = [](int rows) { return (size_t) ((10 * rows + 3) & ~3); };
+        for (int rows = 1; rows <= cap; ++rows) {
+            const size_t end = choice_log_offset(27, 28, stride(rows), stride(cap)) + stride(rows);
+            const size_t draft = choice_log_offset(28, 28, stride(rows), stride(cap));
+            check(end <= draft && draft == 28 * stride(cap) && draft + 10 * cap <= 29 * stride(cap),
+                  "the full draft batch fits after every target width");
+        }
+    }
+    for (int64_t bucket : {1024, 2048, 8192, 16384, 262144, 1048576}) {
         for (int steps = 1; steps <= 3; ++steps) {
             for (int first = 0; first < steps; ++first) {
                 for (bool collect : {false, true}) {
@@ -162,6 +172,10 @@ int main() {
                                   "draft graphs distinguish step bounds, collection, RAM policy and host hand-off");
                             check(draft_graph_keys(key) == bucket, "draft eviction recovers the original bucket");
                             seen.push_back(key);
+                            const auto full = draft_graph_key(bucket, collect, first, steps, ram, off, true);
+                            check(std::find(seen.begin(), seen.end(), full) == seen.end() && draft_graph_keys(full) == bucket,
+                                  "all-step RAM separates draft graphs and preserves eviction buckets");
+                            seen.push_back(full);
                         }
                     }
                 }

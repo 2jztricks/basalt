@@ -2,6 +2,8 @@
 #include "basalt/core/expert_tier.hpp"
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/cpu/expert_layout.hpp"
+#include "expert_tier_promo_heat.hpp"
+#include "expert_swap_policy.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -178,6 +180,7 @@ int32_t ExpertTier::oldest_peer_slot(int layer, uint64_t& best_stamp, uint16_t& 
     best_looks = std::numeric_limits<uint16_t>::max();
     for (int64_t s = (int64_t) layer * homes_.peer; s < (int64_t) (layer + 1) * homes_.peer; ++s) {
         const int32_t po = peer_owner_[(size_t) s];
+        if (po < 0) continue;   // cold reserve or a victim retained for readers
         const uint64_t st = stamp_[base + po];
         if (st == tick_) continue;
         if (vram_by_use()) {
@@ -195,30 +198,55 @@ int32_t ExpertTier::oldest_peer_slot(int layer, uint64_t& best_stamp, uint16_t& 
     return slot;
 }
 
+void ExpertTier::reserve_peer_move(int32_t slot) {
+    auto& m = peer_moves_.back();
+    const size_t base = (size_t) m.layer * n_expert_;
+    if (swap_.stage) {
+        m.logical = slot;
+        if (res_[base + m.in] >= 0) busy_[res_[base + m.in]] = 1;   // rebalance source
+        m.old_slot = peers_[m.card]->residency()[base + m.out];
+        m.slot = swap_.peer_free.back();
+        swap_.peer_free.pop_back();
+        peer_owner_[slot] = -1;   // unavailable to the picker, still visible in the peer table
+    } else peer_owner_[slot] = m.in;
+    if (!swap_.flight.empty()) {
+        swap_.flight[base + m.in] = 2;
+        swap_.flight[base + m.out] = 4;
+    }
+}
+
 bool ExpertTier::move_to_peer(int layer, int e, const uint8_t* src) {
     if (homes_.peer == 0 || exact_places(layer) || (peer_compact_ && has_per_expert(layer)) ||
         (tiered_ram(layer) ? max_home_place_cap(layer) == 0 : free_places_[(size_t) layer].empty()))
         return false;
+    if (swap_.stage && swap_.peer_free.empty()) { ++swap_.full[1]; return false; }
     uint64_t oldest = ~0ull;
     uint16_t best_looks = 0;
     const int32_t slot = oldest_peer_slot(layer, oldest, best_looks);
     if (slot < 0) return false;
     uint64_t on_main = ~0ull;
     const uint64_t need = blob_bytes_at(layer, e);
-    const int32_t main_slot = oldest_slot(layer, /*homes_too=*/true, on_main, need);
-    const bool has_main = main_slot >= 0 && on_main != tick_;
+    const int32_t main_slot = oldest_slot(layer, /*homes_too=*/true, on_main, need, 0, nullptr, nullptr, swap_.stage != 0);
+    const bool has_main = main_slot >= 0 && on_main != tick_ &&
+                          (!swap_.stage || (!swap_.main_free.empty() && main_slot < base_slots()));
     if (has_main && owner_[(size_t) main_slot] < 0) return false;   // fill a free main slot before evicting a peer home
     double main_gbps = 0.0, peer_gbps = 0.0;
     const bool uniform = !has_per_expert(layer);
     if (uniform) peer_bandwidths(layer, main_gbps, peer_gbps);
     const float em = ema_main_.empty() ? 0.0f : ema_main_[(size_t) layer];
     const float ep = ema_peer_.empty() ? 0.0f : ema_peer_[(size_t) layer];
-    if (!core::policy::prefer_peer_promotion(oldest, on_main, has_main, main_gbps, peer_gbps, em, ep, uniform))
-        return false;
     const size_t base = (size_t) layer * n_expert_;
-    if (s_.admit_margin > 0 && vram_by_use() && (int) looks_[base + e] < (int) best_looks + s_.admit_margin)
+    if (swap_.cost && has_main) {
+        const auto main_heat = vram_by_use() ? looks_[base + owner_[main_slot]] : 0;
+        if (!expert_swap::choose_peer(main_heat, on_main, queue_.size() + pending_.size(), swap_.ms[0],
+                                      vram_by_use() ? best_looks : 0, oldest, peer_moves_.size(), swap_.ms[1]))
+            return false;
+    } else if (!core::policy::prefer_peer_promotion(oldest, on_main, has_main, main_gbps, peer_gbps, em, ep, uniform))
         return false;
     const int32_t out_e = peer_owner_[(size_t) slot];
+    const unsigned pct = promo_heat::for_slot(out_e, peers_.size());
+    if (s_.admit_margin > 0 && vram_by_use() && !promo_heat::admits(looks_[base + e], best_looks, s_.admit_margin, pct))
+        return false;
     const uint64_t in_bytes = blob_bytes_at(layer, e);
     const uint64_t out_bytes = out_e >= 0 ? blob_bytes_at(layer, out_e) : s_.layers[(size_t) layer].blob_bytes;
     const int32_t place = take_home_place(layer, e, out_bytes);
@@ -228,7 +256,7 @@ bool ExpertTier::move_to_peer(int layer, int e, const uint8_t* src) {
     const int32_t local = peer_local_of(layer, rank);
     peer_moves_.push_back({layer, e, out_e, local, place, place_ptr(layer, place), src, in_bytes, out_bytes});
     peer_moves_.back().card = peer_card_of(layer, rank);
-    peer_owner_[(size_t) slot] = e;
+    reserve_peer_move(slot);
     ++promoted_;
     return true;
 }
@@ -236,6 +264,7 @@ bool ExpertTier::move_to_peer(int layer, int e, const uint8_t* src) {
 void ExpertTier::rebalance_peer(int layer, const int32_t* ids, int k) {
     if (s_.diag_tier_frozen || peers_.empty() || homes_.peer == 0 || homes_.main != 0 || homes_.file != 0) return;
     if (lead_on_ || has_per_expert(layer) || !cuda_pinned(layer) || free_places_[(size_t) layer].empty()) return;
+    if (swap_.stage && swap_.peer_free.empty()) return;
     const uint32_t obs = ema_obs_[(size_t) layer];
     if (obs < 8u || (obs & 3u) != 0u) return;
     double main_gbps = 0.0, peer_gbps = 0.0;
@@ -250,6 +279,7 @@ void ExpertTier::rebalance_peer(int layer, const int32_t* ids, int k) {
     for (int i = 0; i < k; ++i) {
         const int e = ids[i];
         if (e < 0 || e >= n_expert_) continue;
+        if (swap_.stage && swap_busy(layer, e)) continue;
         const int32_t ms = res_[base + e];
         if (ms < 0 || busy_[(size_t) ms] || !pinned(layer, e)) continue;
         const uint16_t lv = vram_by_use() ? looks_[base + e] : 1;
@@ -258,15 +288,18 @@ void ExpertTier::rebalance_peer(int layer, const int32_t* ids, int k) {
     uint64_t oldest = ~0ull;
     uint16_t best_looks = 0;
     const int32_t slot = hot_m >= 0 ? oldest_peer_slot(layer, oldest, best_looks) : -1;
-    if (slot < 0 || (vram_by_use() && best_looks > hot_looks)) return;
+    if (slot < 0) return;
     const int32_t out_e = peer_owner_[(size_t) slot];
+    // Rebalancing historically allowed equal heat. Only the opt-in rule adds the promotion floor here.
+    const unsigned pct = promo_heat::for_slot(out_e, peers_.size());
+    if (vram_by_use() && !promo_heat::admits(hot_looks, best_looks, pct ? s_.admit_margin : 0, pct)) return;
     const int32_t place = take_place(layer, slot_stride);
     const int rank = (int) (slot - (int64_t) layer * homes_.peer);
     const int32_t local = peer_local_of(layer, rank);
     peer_moves_.push_back({layer, hot_m, out_e, local, place, place_ptr(layer, place), ram_ptr(layer, hot_m),
                            slot_stride, slot_stride});
     peer_moves_.back().card = peer_card_of(layer, rank);
-    peer_owner_[(size_t) slot] = hot_m;
+    reserve_peer_move(slot);
     ema_main_[(size_t) layer] = std::max(0.0f, ema_main_[(size_t) layer] - 1.0f);
     ema_peer_[(size_t) layer] += 1.0f;
     ++promoted_;

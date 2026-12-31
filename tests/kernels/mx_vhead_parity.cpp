@@ -452,6 +452,80 @@ int main(int argc, char** argv) {
             ck(cudaMemcpy(a.data(), y0, a.size() * 4, cudaMemcpyDeviceToHost), "a");
             ck(cudaMemcpy(b.data(), y1, b.size() * 4, cudaMemcpyDeviceToHost), "b");
 
+            const bool short_head = n_in == 3072 && rows == 262144 && nc >= 2 && nc <= 4;
+            if (short_head) {
+                // A non-null device zero selects the original generic rescore with every column live.
+                const size_t bytes = b.size() * sizeof(float);
+                std::vector<float> scores(b.size()), generic(b.size()), cuts(static_cast<size_t>(nc));
+                ck(cudaMemsetAsync(d_cf, 0, sizeof(int), s), "generic cf");
+                k::mx_vhead_score(proxy, xq, y1, n_in, rows, nc, scratch, s);
+                ck(cudaStreamSynchronize(s), "score sync");
+                ck(cudaMemcpy(scores.data(), y1, bytes, cudaMemcpyDeviceToHost), "scores");
+                ck(cudaMemcpy(cuts.data(), k::mx_vhead_cutoffs(scratch), cuts.size() * sizeof(float),
+                              cudaMemcpyDeviceToHost), "cuts");
+                ck(cudaMemcpyAsync(ys, y1, bytes, cudaMemcpyDeviceToDevice, s), "save proxy");
+                k::mx_vhead_rescore(w, xq, y1, n_in, rows, nc, scratch, s, d_cf);
+                ck(cudaStreamSynchronize(s), "generic sync");
+                ck(cudaMemcpy(generic.data(), y1, bytes, cudaMemcpyDeviceToHost), "generic logits");
+
+                // Compare every bit, including untouched proxy logits. Check the exact rows once in double
+                // at width four (the width test below compares each column to the same single-column call).
+                long selected = 0, changed = 0, wrong = 0;
+                std::vector<uint8_t> live(static_cast<size_t>(rows), 0);
+                double max_abs = 0.0, max_rel = 0.0;
+                std::vector<float> dq(static_cast<size_t>(n_in));
+                for (int c = 0; c < nc; ++c) {
+                    const size_t col = static_cast<size_t>(c);
+                    for (int r = 0; r < rows; ++r) {
+                        const size_t i = col * rows + r;
+                        const bool keep = scores[i] >= cuts[col];
+                        selected += keep;
+                        if (keep) live[r] = 1;
+                        changed += std::memcmp(&b[i], &generic[i], sizeof(float)) != 0;
+                        wrong += std::memcmp(&b[i], keep ? &a[i] : &scores[i], sizeof(float)) != 0;
+                        if (!keep || nc != 4) continue;
+                        dequant_row(hw.data() + static_cast<size_t>(r) * qpr * kMxBlk, qpr, dq.data());
+                        double ref = 0.0;
+                        for (int j = 0; j < n_in; ++j)
+                            ref += static_cast<double>(dq[j]) * hq[col * n_in + j] * hd[col * xblk + j / 32];
+                        const double err = std::fabs(static_cast<double>(b[i]) - ref);
+                        max_abs = std::max(max_abs, err);
+                        max_rel = std::max(max_rel, err / std::max(1e-12, std::fabs(ref)));
+                        if (!std::isfinite(err)) fail = 1;
+                    }
+                }
+                std::printf("%s T=%d selected=%ld generic_bit_diffs=%ld mask_diffs=%ld\n",
+                            set, nc, selected, changed, wrong);
+                if (nc == 4) std::printf("  exact vs CPU max_abs=%.9g max_rel=%.9g\n", max_abs, max_rel);
+                if (changed || wrong || !selected) fail = 1;
+
+                // Restore identical proxy bits outside the events. Alternate which rescore goes first.
+                if (iters > 0) {
+                    int dev = 0, sms = 0;
+                    ck(cudaGetDevice(&dev), "device");
+                    ck(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev), "SMs");
+                    double us[2] = {};
+                    for (int it = 0; it < iters; ++it) {
+                        for (int pass = 0; pass < 2; ++pass) {
+                            const int v = pass ^ (it & 1);
+                            ck(cudaMemcpyAsync(y1, ys, bytes, cudaMemcpyDeviceToDevice, s), "restore proxy");
+                            ck(cudaEventRecord(e0, s), "rescore begin");
+                            k::mx_vhead_rescore(w, xq, y1, n_in, rows, nc, scratch, s, v ? nullptr : d_cf);
+                            ck(cudaEventRecord(e1, s), "rescore end");
+                            ck(cudaEventSynchronize(e1), "rescore sync");
+                            float ms = 0.0f;
+                            ck(cudaEventElapsedTime(&ms, e0, e1), "rescore elapsed");
+                            us[v] += 1e3 * ms / iters;
+                        }
+                    }
+                    // Logical traffic: read each proxy score and distinct weight row, write each kept logit.
+                    const double kb = (static_cast<double>(bytes) + 4.0 * selected +
+                                       3168.0 * std::count(live.begin(), live.end(), 1)) / 1000.0;
+                    std::printf("  SMs=%d generic/dispatch us=%.3f/%.3f logical GB/s=%.2f/%.2f\n",
+                                sms, us[0], us[1], kb / us[0], kb / us[1]);
+                }
+            }
+
             long width_bad = 0;
             for (int c = 0; c < nc; ++c)
                 width_bad += std::memcmp(&alone[static_cast<size_t>(c) * static_cast<size_t>(rows)],
@@ -536,9 +610,9 @@ int main(int argc, char** argv) {
                 }
             }
 
-            // CUDA Graph capture and repeated replay check for nc in {1, 4}.
+            // Replay every short full-vocabulary rescore shape as well as the original controls.
             long graph_bad = 0;
-            if (nc == 1 || nc == 4) {
+            if (nc == 1 || nc == 4 || short_head) {
                 cudaGraph_t graph = nullptr;
                 cudaGraphExec_t exec = nullptr;
                 ck(cudaStreamBeginCapture(s, cudaStreamCaptureModeRelaxed), "graph begin");

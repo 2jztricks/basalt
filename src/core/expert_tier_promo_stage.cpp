@@ -6,6 +6,7 @@
 #include "basalt/core/profile_learning.hpp"
 #include "basalt/log.hpp"
 #include "expert_tier_internal.hpp"
+#include "expert_tier_promo_heat.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -104,6 +105,8 @@ static_assert(promo_stride(kPromoCap + 1) == 0 && promo_stride(UINT64_MAX) == 0)
 // cap such as WDDM or RLIMIT_MEMLOCK). Allocated only when at least one RAM layer is not CUDA-pinned and dynamic copy
 // slots exist, keeping host memory overhead bounded and falling back cleanly if allocation fails.
 void ExpertTier::open_promo_stage() {
+    if (promo_heat::percent && peers_.size() == 1 && vram_by_use() && !s_.diag_tier_frozen)
+        basalt::log::info(s_.area.c_str(), "NS_PROMO_PCT=%u for occupied main and peer slots", promo_heat::percent);
     if (cover_ <= 0 || promo_stage_ != nullptr) return;
     if (homes_.main > 0 && ext_n_ == 0 && ext_per_layer_ == 0) return;
     int unpinned = 0;
@@ -162,15 +165,17 @@ void ExpertTier::promote_pinned(int layer, const Lookup& lk, int i) {
     const bool pin_ok = cuda_pinned(layer);
     // with the RAM tier caching the file, the experts the CPU keeps computing; else a repeat miss
     if (reads_.is_open() && s_.admit_uses == 0 ? !core::policy::count_use(uses_[(size_t) layer * n_expert_ + lk.experts[i]]) : !lk.again[i]) return;
+    if (swap_.stage && swap_busy(layer, lk.experts[i])) return;
     if (pin_ok && move_to_peer(layer, lk.experts[i], lk.host[i])) return;
     if (s_.admit_margin > 0 && vram_by_use()) {   // only an expert looked up enough more than its main-card victim
         uint64_t best = 0;
         const uint64_t need = blob_bytes_at(layer, lk.experts[i]);
-        const int32_t vs = oldest_slot(layer, /*homes_too=*/pin_ok, best, need);
+        const int32_t vs = oldest_slot(layer, /*homes_too=*/pin_ok, best, need, 0, nullptr, nullptr, swap_.stage != 0);
         if (vs < 0 || best == tick_) return;
         const int32_t vo = owner_[(size_t) vs];
-        const int lv = vo >= 0 ? looks_[(size_t) layer * n_expert_ + vo] : 0;
-        if ((int) looks_[(size_t) layer * n_expert_ + lk.experts[i]] < lv + s_.admit_margin) return;
+        const uint16_t lv = vo >= 0 ? looks_[(size_t) layer * n_expert_ + vo] : 0;
+        const unsigned pct = promo_heat::for_slot(vo, peers_.size());
+        if (!promo_heat::admits(looks_[(size_t) layer * n_expert_ + lk.experts[i]], lv, s_.admit_margin, pct)) return;
     }
     claim(layer, lk.experts[i], lk.host[i], copy_stream_, /*homes_too=*/pin_ok, /*whole=*/false, /*later=*/true);
 }

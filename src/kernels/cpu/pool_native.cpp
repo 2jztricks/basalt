@@ -233,23 +233,19 @@ void ExpertPool::native_quantize(int e) {
             return;
         }
     }
-    // This worker owns the quantized activation until the ready store.
-    if constexpr (platform::kX86) {
-        if (jf.down_sectors && nfmt_->down_sectors && sector_plans_) {
-            const bool relu2 = jf.relu2_cap == 16.f && jf.up_type == GGML_TYPE_MXFP4 && jf.d_type == GGML_TYPE_MXFP4 &&
-                               jf.n_embd == 768 && jf.n_ff == 4096 && jf.n_ffk == jf.n_ff && jf.d_act == GGML_TYPE_Q8_0;
-            for (int t = 0; t < mjobs_[e].nt; ++t) {
-                auto& p = sector_plans_[e * MAXT + t];
-                if (relu2 && sectors::prepare_relu2(sb.ff[t], p)) continue;
-                native_quant_h(jf, sb.ff[t], split_extra_[(size_t) e].hq[t]);
-                sectors::prepare(split_extra_[(size_t) e].hq[t], p);
-            }
-            return;
+    for (int t = 0; t < mjobs_[e].nt; ++t) {
+        if (q2_native_kernels(jf.d_type) && jf.n_ff <= kActMaxWidth) {
+            act_quant_any(sb.ff[t], (int) jf.n_ff, sb.a2[t]);
+            continue;
+        }
+        // Build the plan from the same signed row the fallback reads, before publishing ready.
+        auto* hq = split_extra_[(size_t) e].hq[t];
+        native_quant_h(jf, sb.ff[t], hq);
+        if constexpr (platform::kX86) {
+            if (jf.down_sectors && nfmt_->down_sectors && sector_plans_)
+                sectors::prepare(hq, sector_plans_[e * MAXT + t]);
         }
     }
-    for (int t = 0; t < mjobs_[e].nt; ++t)
-        if (q2_native_kernels(jf.d_type) && jf.n_ff <= kActMaxWidth) act_quant_any(sb.ff[t], (int) jf.n_ff, sb.a2[t]);
-        else native_quant_h(jf, sb.ff[t], split_extra_[(size_t) e].hq[t]);
 }
 
 }  // namespace basalt::kernels::cpu

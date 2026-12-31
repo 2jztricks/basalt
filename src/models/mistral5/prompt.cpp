@@ -166,6 +166,7 @@ void PromptPath::drain_host() {
 }
 
 void PromptPath::free_all() {
+    read_.reset();   // drain the peer before returning borrowed staging or tier homes
     drain_host();
     routed_end();
     // No transfer may outlive the scratch it uses, including the initial clear on an error path.
@@ -949,7 +950,8 @@ void PromptPath::refill_draft() {
     refill_done_ = true;
 }
 
-void PromptPath::start(cudaStream_t st, int solo_rows, bool last) {
+void PromptPath::start(cudaStream_t st, int solo_rows, bool last, int read_rows, int pipe_rows) {
+    read_.reset();   // begin() can reuse an open pass with a different shape
     first_pending_ = false;
     refill_done_ = false;
     refill_last_ = last && draft_stage_;
@@ -997,6 +999,8 @@ void PromptPath::start(cudaStream_t st, int solo_rows, bool last) {
         return;
     }
     for (int b = 0; b < banks_; ++b) require_stage(cudaEventRecord(done_[b], st));
+    if (pipe_rows && peer_read_mode() == 2 && begin_peer_read(pipe_rows, true)) return;
+    if (read_rows && peer_read_enabled() && begin_peer_read(read_rows)) return;   // wait for each router before staging
     const int solo_ram_rows = m_.slots() == 1 && !tier->spill().experts && !joined_ && !draft_stage_ ? solo_rows : 0;
     const auto plan = prompt_transfers(shared_stage_ ? 1 : banks_, !tier->peers().empty(), solo_ram_rows);
     stage_ahead_ = plan.ahead;

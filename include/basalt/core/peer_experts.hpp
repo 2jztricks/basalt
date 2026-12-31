@@ -75,11 +75,12 @@ public:
     void exchange_slot(int32_t slot, uint8_t* out, const uint8_t* in, uint64_t bytes);
     /// One piece of an exchange, queued on the same stream: bytes [off, off + n) of the slot out to `out + off`, or of
     /// `in + off` into the slot.
-    void slot_out(int32_t slot, uint8_t* out, uint64_t off, uint64_t n);
-    void slot_in(int32_t slot, const uint8_t* in, uint64_t off, uint64_t n);
+    bool slot_out(int32_t slot, uint8_t* out, uint64_t off, uint64_t n);
+    bool slot_in(int32_t slot, const uint8_t* in, uint64_t off, uint64_t n);
     /// The copies queued from now on start after `ev` (an event of any card).
     void copies_after(cudaEvent_t ev);
     bool read_wait(std::string& err);
+    cudaStream_t refill_stream() const { return refill_; }
     /// A mark behind the pieces queued so far; `read_until` waits until they landed.
     int64_t mark_in();
     bool read_until(int64_t mark, std::string& err);
@@ -182,8 +183,10 @@ public:
     bool launch(int64_t layer, const float* x, const int32_t* ids, int64_t n_tok, int64_t k, const int32_t* kind,
                 std::string& err, float* out = nullptr);
     /// `launch` for a model that states its own layout: the entries i with kind[i] == 2 of `layer`, whose blobs the layout describes.
+    /// With direct output, mapped_input permits in-place quantization of portable mapped rows.
+    /// The caller keeps x unchanged through finish. A prepacked share always uses its supplied codes.
     bool launch_layout(int64_t layer, const kernels::NativeExpertLayout& L, const float* x, const int32_t* ids, int64_t n_tok,
-                       int64_t k, const int32_t* kind, std::string& err, float* out);
+                       int64_t k, const int32_t* kind, std::string& err, float* out, bool mapped_input = false);
     /// What `launch` adds to its rows after the down product: the layer's column of the table on this card, and each token's adapter
     /// (host; -1: none). Holds until the next call; needs open_adapters. For native formats with the plain SwiGLU.
     struct RowAdapters {
@@ -254,6 +257,7 @@ public:
     double ms_wait = 0;                               ///< cumulative host time in idle() waiting for this peer stream
 
 private:
+    bool map_activations(const float* x, std::string& err);
     int device_ = -1;
     int64_t n_layers_ = 0, n_expert_ = 0;
     ExpertCache cache_;
@@ -298,7 +302,7 @@ private:
     uint32_t* p2p_join_ = nullptr;                    ///< optional direct P2P completion word on the primary card
     int p2p_device_ = -1;
     void* meta_map_ = nullptr;                        ///< open_plain: the plan staging as this card addresses it
-    const float* x_host_ = nullptr;                   ///< open_plain: the last activations armed, and as this card
+    const float* x_host_ = nullptr;                   ///< open_plain: the last mapped activations, and as this card
     const float* x_map_ = nullptr;                    ///< addresses them
     uint32_t* go_ = nullptr;                          ///< open_plain: the word an armed share waits for (mapped)
     uint32_t* go_map_ = nullptr;                      ///< ... as this card addresses it

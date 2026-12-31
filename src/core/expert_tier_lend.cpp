@@ -14,6 +14,11 @@
 namespace basalt::core {
 
 void ExpertTier::keep_hottest(const std::vector<int64_t>& keep, const uint8_t* save_end, int staged_layers) {
+    if (swap_.reserved) {
+        for (int s : swap_.main_free) busy_[s] = 0;
+        swap_.main_free.clear();
+        swap_.reserved = false;
+    }
     const bool scratch = save_end != nullptr;
     if (scratch && !lent_bytes_) lent_copies_.assign((size_t) n_layers_ * n_expert_, nullptr);
     const int64_t nb = base_slots();
@@ -190,6 +195,7 @@ void ExpertTier::keep_hottest(const std::vector<int64_t>& keep, const uint8_t* s
         for (int64_t s = lo + kept; s < lo + live_n(l); ++s) drop(s);
         for (int64_t s = nb + ext_lo(l); s < nb + ext_lo(l) + ext_live_n(l); ++s) drop(s);
     }
+    compact_swaps(keep);
     if (const cudaError_t ce = cudaStreamSynchronize(copy_stream_); ce != cudaSuccess) {
         basalt::log::error(s_.area.c_str(), "tier keep sync: %s", cudaGetErrorString(ce));
         tier_failed_ = true;

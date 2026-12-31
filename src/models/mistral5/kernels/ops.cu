@@ -1,3 +1,7 @@
+#include <cstdlib>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
 // src/models/mistral5/kernels/ops.cu - the wide residual, the glue between the products and the gated DeltaProduct
 // (basalt/models/mistral5/kernels.hpp). A block per row (or per row and head), its sums in a fixed order, so a row's bits
 // do not depend on the rows beside it.
@@ -474,7 +478,154 @@ unsigned elems_grid(int64_t n) { return (unsigned) std::min<int64_t>((n + 255) /
 
 #include "gdp_window.cuh"
 
+// bdice 0849850c82, specialized to Wide's multi-row Nano verification. One CTA owns a
+// complete head. Keep all four taps in order and read each mapped V column once per row.
+__device__ __forceinline__ float mega_conv(float x, float4 w, float3& hist) {
+    float acc = 0.f;
+    acc += w.x * hist.x;
+    acc += w.y * hist.y;
+    acc += w.z * hist.z;
+    acc += w.w * x;
+    hist = make_float3(hist.y, hist.z, x);
+    return acc / (1.f + expf(-acc));
+}
+
+template <bool Mapped>
+__global__ void __launch_bounds__(512) gdp_decode_mega_kernel(
+    const float* __restrict__ proj, const float* __restrict__ remote, int n,
+    const float* __restrict__ conv_w, const float* __restrict__ history, float* __restrict__ ab,
+    const float* __restrict__ a_log, const float* __restrict__ dt_bias, const float* __restrict__ state,
+    float* __restrict__ next, float* __restrict__ conv, float* __restrict__ in,
+    const float* __restrict__ norm, float eps, int rows, Q81* __restrict__ codes) {
+    constexpr int heads = 24, cols = 16896, ld = 18432;
+    static_assert(kGdpK == 128 && kGdpV == 64);
+    __shared__ float qk[4][128], values[3][64], result[64], coeff[4], scale[4];
+    const int h = blockIdx.x, t = threadIdx.x, warp = t >> 5, lane = t & 31;
+    const int group = t / 128, col = t % 128;
+    const int qcol = group == 0 ? h * 128 + col : 3072 + (3 * h + group - 1) * 128 + col;
+    const int vcol = 12288 + h * 192 + t;
+    const int cut = ld - n;
+    const float4 qw = reinterpret_cast<const float4*>(conv_w)[qcol];
+    const float4 vw = t < 192 ? reinterpret_cast<const float4*>(conv_w)[vcol] : make_float4(0.f, 0.f, 0.f, 0.f);
+
+    bk::pdl_wait();
+    float3 qhist = make_float3(history[qcol], history[cols + qcol], history[2 * cols + qcol]);
+    float3 vhist = {};
+    if (t < 192) vhist = make_float3(history[vcol], history[cols + vcol], history[2 * cols + vcol]);
+    const int base = (h * 64 + warp * 4) * 128 + lane;
+    float s[4][4];
+#pragma unroll
+    for (int vi = 0; vi < 4; ++vi)
+#pragma unroll
+        for (int i = 0; i < 4; ++i) s[vi][i] = state[base + vi * 128 + i * 32];
+
+    for (int r = 0; r < rows; ++r) {
+        // The helper suffix is at most 4608 floats, so Q and all K are always local.
+        const float qx = proj[r * ld + qcol];
+        in[r * cols + qcol] = qx;
+        const float y = mega_conv(qx, qw, qhist);
+        qk[group][col] = y;
+        if (t < 192) {
+            const float vx = Mapped && vcol >= cut ? remote[r * n + vcol - cut] : proj[r * ld + vcol];
+            in[r * cols + vcol] = vx;
+            const float v = mega_conv(vx, vw, vhist);
+            conv[r * cols + vcol] = v;
+            values[t / 64][t % 64] = v;
+        }
+        // Each (head, coefficient) has one owner. Wide transforms the AB tape in place.
+        if (t < 4) {
+            const int pos = r * 96 + (t == 0 ? h : heads + 3 * h + t - 1);
+            const float x = ab[pos];
+            const float v = t == 0 ? expf(-expf(a_log[h]) * softplusf(x + dt_bias[h])) : 1.f / (1.f + expf(-x));
+            ab[pos] = v;
+            coeff[t] = v;
+        }
+        __syncthreads();
+        // Exactly conv_prep_row's four values per lane, then XOR butterfly, then lane zero.
+        if (warp < 4) {
+            float ss = 0.f;
+#pragma unroll
+            for (int i = 0; i < 4; ++i) ss += qk[warp][lane + 32 * i] * qk[warp][lane + 32 * i];
+            ss = warp_sum(ss);
+            if (lane == 0) scale[warp] = 1.f / sqrtf(ss + 1e-6f);
+        }
+        __syncthreads();
+        const float normalized = y * scale[group];
+        qk[group][col] = normalized;
+        conv[r * cols + qcol] = normalized;
+        __syncthreads();
+
+        // Four independent state rows per warp. The three Householder updates are serial.
+        float qr[4], kr[3][4];
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            qr[i] = qk[0][lane + 32 * i];
+#pragma unroll
+            for (int j = 0; j < 3; ++j) kr[j][i] = qk[j + 1][lane + 32 * i];
+        }
+        const float decay = coeff[0];
+        const float betas[3] = {coeff[1], coeff[2], coeff[3]};
+        const float qscale = 1.0f / sqrtf((float) kGdpK);
+#pragma unroll
+        for (int vi = 0; vi < 4; ++vi) {
+            const int v_idx = warp * 4 + vi;
+#pragma unroll
+            for (int i = 0; i < 4; ++i) s[vi][i] *= decay;
+#pragma unroll
+            for (int j = 0; j < 3; ++j) {
+                float sk = 0.f;
+#pragma unroll
+                for (int i = 0; i < 4; ++i) sk += s[vi][i] * kr[j][i];
+                sk = warp_sum(sk);
+                const float d = betas[j] * (values[j][v_idx] - sk);
+#pragma unroll
+                for (int i = 0; i < 4; ++i) s[vi][i] += d * kr[j][i];
+            }
+            float o = 0.f;
+#pragma unroll
+            for (int i = 0; i < 4; ++i) o += s[vi][i] * qr[i];
+            o = warp_sum(o);
+            if (lane == 0) result[v_idx] = o * qscale;
+        }
+        __syncthreads();
+        if (warp == 0) {
+            const int gate = cols + h * 64;
+            const float* gr = Mapped ? remote + r * n + (gate - cut) : proj + r * ld + gate;
+            float gated[2], ss = 0.f;
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                const int c = lane + 32 * i;
+                const float g = gr[c];
+                gated[i] = result[c] * (g / (1.f + expf(-g)));
+                ss += gated[i] * gated[i];
+            }
+            const float inv = 1.f / sqrtf(warp_sum(ss) / (float) kGdpV + eps);
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                const int c = h * 64 + lane + 32 * i;
+                q8_1_put(gated[i] * inv * norm[c], codes, r * 1536 + c);
+            }
+        }
+        if (r + 1 < rows) __syncthreads();
+    }
+#pragma unroll
+    for (int vi = 0; vi < 4; ++vi)
+#pragma unroll
+        for (int i = 0; i < 4; ++i) next[base + vi * 128 + i * 32] = s[vi][i];
+}
+
 }  // namespace
+
+void gdp_decode_mega(const float* proj, const float* remote, int n, const float* conv_w, const float* history,
+                     float* ab, const float* a_log, const float* dt_bias, const float* state, float* next,
+                     float* conv, float* in, const float* norm, float eps, int rows, void* codes, void* stream) {
+    if (rows < 2 || rows > 4 || (remote ? n < 1536 || n > 4608 : n != 0))
+        basalt::throw_runtime("mistral5: invalid split GDP mega window");
+    const auto kernel = remote ? gdp_decode_mega_kernel<true> : gdp_decode_mega_kernel<false>;
+    bk::launch_pdl(kernel, dim3(24), dim3(512), 0, (cudaStream_t) stream, proj, remote, n, conv_w, history,
+                   ab, a_log, dt_bias, state, next, conv, in, norm, eps, rows, static_cast<Q81*>(codes));
+    check("gdp_decode_mega");
+}
 
 void gdp_window_prep(const float* proj, const float* history, const float* weights, const float* x, const uint16_t* w_ab,
                      const float* a_log, const float* dt, int rows, float* conv, float* rec, float* ab, void* stream) {
@@ -483,6 +634,19 @@ void gdp_window_prep(const float* proj, const float* history, const float* weigh
     bk::launch_pdl(rows > 2 ? prepare_kernel<4> : prepare_kernel<2>, dim3(96 + 66 * rows),
                    dim3(256), 0, (cudaStream_t) stream, proj, history, weights, x, w_ab, a_log, dt, rows, conv, rec, ab);
     check("gdp_window_prep");
+}
+
+__global__ void audit_prep(const float *c,const float *r,const float *a,const float *v,int rows,unsigned long long *stats){
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    const int n=16896*rows;
+    if(i==0) atomicAdd(stats+rows-2,1ULL);
+    if(i>=2*n+96*rows) return;
+    float orig=i<n?c[i]:(i<2*n?r[i-n]:a[i-2*n]);
+    if(__float_as_uint(orig)!=__float_as_uint(v[i]) || !isfinite(orig)) atomicAdd(stats+3,1ULL);
+}
+void ns_verify_prepared(const float *c,const float *r,const float *a,const float *v,int rows,unsigned long long *stats,void *st){
+    audit_prep<<<((2*16896+96)*rows+255)/256,256,0,(cudaStream_t)st>>>(c,r,a,v,rows,stats);
+    check("audit_prep");
 }
 
 void embed_streams(const uint16_t* table, const int32_t* tokens, int rows, int width, float* streams, void* stream) {
@@ -585,7 +749,7 @@ void gdp_conv_prompt(float* proj, int64_t ld, const float* w, float* state, int 
     case 2: go(gdp_conv_prep_rows_kernel<2>); break;
     case 3: go(gdp_conv_prep_rows_kernel<3>); break;
     case 4:
-        if ((reinterpret_cast<uintptr_t>(w) & 15u) == 0u) {
+        if (!std::getenv("NS_R79_CONV") && (reinterpret_cast<uintptr_t>(w) & 15u) == 0u) {
             const dim3 grid4((unsigned) (((cols / kGdpK) + 3) / 4 + 1), tiles);
             bk::launch_pdl(gdp_conv_prep_rows4_kernel, grid4, dim3(kGdpK), 0, st, proj, ld, w, history, cols, ab, ld_ab,
                            a_log, dt_bias, s.heads, s.n, rows);

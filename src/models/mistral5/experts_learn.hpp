@@ -59,6 +59,30 @@ bool learn_and_issue_ordered(int learn_layers, int layers_per_event, LearnFn&& l
     return true;
 }
 
+// Restrict the peer experiment to short target windows with resident sector weights.
+// A short window has at most 40 pairs and cannot split an expert across jobs.
+constexpr bool heavy_peer_queue(int rows, int jobs, int layer, bool sectors) {
+    return jobs >= 5 && rows >= 2 && rows <= 4 && layer >= 0 && layer < 28 && sectors;
+}
+
+// Publish long jobs first. Keep ties in router order and carry each job's ordered inputs and destinations together.
+template <class Job>
+bool heavy_first(Job* jobs, int n) {
+    bool changed = false;
+    for (int i = 1; i < n; ++i) {
+        if (jobs[i - 1].nt >= jobs[i].nt) continue;
+        const Job job = jobs[i];
+        int j = i;
+        do {
+            jobs[j] = jobs[j - 1];
+            --j;
+        } while (j > 0 && jobs[j - 1].nt < job.nt);
+        jobs[j] = job;
+        changed = true;
+    }
+    return changed;
+}
+
 // Computes the `n` jobs of a visit: those whose experts are in RAM while the others are read, then each late expert's as
 // it lands. Job i needs entry job_miss[i] of the visit's experts, which `reading` marks while it is read. `blob_of(entry)`
 // is asked for an expert's bytes once they are there, `compute(jobs, n)` runs jobs side by side, and `next_landed()` waits

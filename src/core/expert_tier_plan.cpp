@@ -305,6 +305,9 @@ void ExpertTier::lend_all() {
     settle();
     for (int l = 0; l < n_layers_; ++l) recall(l, base_lo_[(size_t) l], live_n(l));
     std::fill(res_.begin(), res_.end(), -1);
+    swap_.map.clear();
+    swap_.main_free.clear();
+    swap_.reserved = false;
     owner_.clear();
     busy_.clear();
     lent_per_layer_ = per_layer_;
@@ -453,6 +456,9 @@ bool ExpertTier::rebalance_weighted_base(uint64_t& free_b, uint64_t room, std::s
 }
 
 bool ExpertTier::resize_weighted_base(uint64_t& free_b, uint64_t room, std::string& err) {
+    swap_.map.clear();
+    swap_.main_free.clear();
+    swap_.reserved = false;
     owner_.clear();
     busy_.clear();
     phys_.clear();

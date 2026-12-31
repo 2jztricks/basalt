@@ -361,9 +361,45 @@ void test_visit_jobs(const std::vector<std::vector<int>>& lands, const std::vect
     check(ran == want && there, "each job runs once, from its expert's place, when the expert is there");
 }
 
+void test_heavy_queue() {
+    using basalt::models::mistral5::heavy_first;
+    using basalt::models::mistral5::heavy_peer_queue;
+    check(heavy_peer_queue(2, 5, 10, true) && heavy_peer_queue(4, 5, 25, true) &&
+          heavy_peer_queue(4, 40, 27, true) && !heavy_peer_queue(2, 4, 10, true) &&
+          !heavy_peer_queue(1, 5, 10, true) && !heavy_peer_queue(5, 5, 10, true) &&
+          !heavy_peer_queue(4, 5, 28, true) && !heavy_peer_queue(4, 5, 10, false),
+          "short heavy target visits only");
+    struct QueueJob {
+        int nt, expert;
+        std::array<int, 4> inputs, outputs;
+        bool operator==(const QueueJob&) const = default;
+    };
+    bool ok = true;
+    // All five-job multiplicities. Repeated inputs keep distinct router-pair destinations.
+    for (int pattern = 0; pattern < 1024; ++pattern) {
+        std::array<QueueJob, 5> jobs{};
+        for (int i = 0; i < 5; ++i) {
+            auto& job = jobs[(size_t) i];
+            job.nt = 1 + ((pattern >> (2 * i)) & 3);
+            job.expert = 511 - i;
+            for (int t = 0; t < job.nt; ++t) {
+                job.inputs[(size_t) t] = t;
+                job.outputs[(size_t) t] = 10 * t + i;
+            }
+        }
+        auto expected = jobs;
+        std::stable_sort(expected.begin(), expected.end(), [](const auto& a, const auto& b) { return a.nt > b.nt; });
+        const bool changed = jobs != expected;
+        ok = ok && heavy_first(jobs.data(), 5) == changed && jobs == expected;
+        ok = ok && !heavy_first(jobs.data(), 5) && jobs == expected;
+    }
+    check(ok, "stable whole-job permutation preserves input and output order and reports only real moves");
+}
+
 }  // namespace
 
 int main() {
+    test_heavy_queue();
     test_staged_copy_ranges();
     test_overlapped_happy_path(/*layers_per_event=*/1);
     test_overlapped_happy_path(/*layers_per_event=*/4);

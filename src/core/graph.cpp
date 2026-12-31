@@ -7,6 +7,65 @@
 
 #include <cstdio>
 
+#include <cstdlib>
+#include <vector>
+#include <stdexcept>
+namespace ns_hint {
+thread_local const void* proxy = nullptr;
+thread_local int depth = 0;
+thread_local size_t size = 0;
+thread_local int calls = 0;
+void arm(const void* ptr, size_t bytes, int drafts) {
+    static const bool enabled = std::getenv("NS_L2HEAD") && std::atoi(std::getenv("NS_L2HEAD")) == 1;
+    if (!enabled) return;
+    if (!ptr || bytes != 33280u*960u || drafts < 1 || drafts > 3) throw std::runtime_error("L2 unexpected draft shape");
+    if (calls == 0) {
+        int device = -1;
+        cudaDeviceProp prop{};
+        size_t actual = 0;
+        constexpr size_t limit = 32u<<20;
+        if (cudaGetDevice(&device) != cudaSuccess || device != 0 ||
+            cudaGetDeviceProperties(&prop, device) != cudaSuccess ||
+            prop.persistingL2CacheMaxSize < (int)limit || prop.accessPolicyMaxWindowSize < (int)bytes ||
+            cudaDeviceSetLimit(cudaLimitPersistingL2CacheSize,limit) != cudaSuccess ||
+            cudaDeviceGetLimit(&actual,cudaLimitPersistingL2CacheSize) != cudaSuccess || actual < bytes)
+            throw std::runtime_error("L2 hardware check failed");
+        std::fprintf(stderr,"NS_L2HEAD device=%d L2=%d max=%d window=%zu set=%zu\n",device,prop.l2CacheSize,prop.persistingL2CacheMaxSize,bytes,actual);
+    }
+    ++calls; proxy=ptr; depth=drafts; size=bytes;
+}
+void disarm() noexcept { proxy = nullptr; }
+bool apply(cudaGraph_t graph, size_t count) {
+    if (!proxy) return true;
+    std::vector<cudaGraphNode_t> nodes(count);
+    if (cudaGraphGetNodes(graph,nodes.data(),&count) != cudaSuccess) return false;
+    int seen = 0;
+    for (auto node : nodes) {
+        cudaGraphNodeType type;
+        if (cudaGraphNodeGetType(node,&type) != cudaSuccess) return false;
+        if (type != cudaGraphNodeTypeKernel) continue;
+        cudaKernelNodeParams p{};
+        if (cudaGraphKernelNodeGetParams(node,&p) != cudaSuccess) return false;
+        // Only the 32-row tiles of the 33,280-row proxy. The access window itself
+        // is restricted to that buffer. No need to dereference driver argument data.
+        if (p.gridDim.x!=1040 || p.blockDim.x!=128 || p.gridDim.y!=1 || p.gridDim.z!=1 ||
+            p.blockDim.y!=1 || p.blockDim.z!=1) continue;
+        cudaLaunchAttributeValue window{}, reread{};
+        auto& w=window.accessPolicyWindow;
+        w.base_ptr=const_cast<void*>(proxy); w.num_bytes=size; w.hitRatio=1.0f;
+        w.hitProp=cudaAccessPropertyPersisting; w.missProp=cudaAccessPropertyNormal;
+        if (cudaGraphKernelNodeSetAttribute(node,cudaLaunchAttributeAccessPolicyWindow,&window)!=cudaSuccess ||
+            cudaGraphKernelNodeGetAttribute(node,cudaLaunchAttributeAccessPolicyWindow,&reread)!=cudaSuccess) return false;
+        auto& a=reread.accessPolicyWindow;
+        if (a.base_ptr!=w.base_ptr || a.num_bytes!=size || a.hitProp!=w.hitProp ||
+            a.missProp!=w.missProp || a.hitRatio!=w.hitRatio) return false;
+        ++seen;
+    }
+    std::fprintf(stderr,"NS_L2HEAD graph=%d requested=%d verified=%d\n",calls,depth,seen);
+    return seen==depth;
+}
+}  // ns_hint
+
 namespace basalt::core {
 namespace {
 
@@ -62,6 +121,7 @@ bool CapturedGraph::end(void* stream, std::string& err, Priority priority) {
     // and no output - the silent kind of failure this project keeps paying for.
     if (nodes_ == 0) { err = "end: the capture recorded ZERO nodes - the body launched nothing"; reset(); return false; }
 
+    if (!ns_hint::apply(graph_,nodes_)) { reset(); err = "failed L2 graph audit"; return false; }
     e = priority == Priority::Captured ? cudaGraphInstantiateWithFlags(&exec_, graph_, cudaGraphInstantiateFlagUseNodePriority)
                                        : cudaGraphInstantiate(&exec_, graph_, nullptr, nullptr, 0);
     if (e != cudaSuccess) { status_ = e; reset(); return fail(err, "cudaGraphInstantiate", e); }

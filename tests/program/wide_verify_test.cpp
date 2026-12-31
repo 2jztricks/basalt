@@ -17,6 +17,31 @@ int run_wide_verify_test() {
         check(WideVerify::rejoin(6 + neural, neural, true), "six committed tokens qualify a sampled rejoin");
         check(!WideVerify::rejoin(5, neural, false) && WideVerify::rejoin(6, neural, false), "greedy rejoin unchanged");
     }
+    using basalt::program::serve::only_decoder;
+    using basalt::program::serve::peer_lookup_rows;
+    struct Slot { bool active = false, partial = false; } slots[2];
+    for (int b : {0, 1}) {
+        slots[b].active = true;
+        check(only_decoder(slots, b, false), "either slot can decode alone");
+        check(!only_decoder(slots, b, true), "admission beside decode");
+        slots[1 - b].active = true;
+        check(!only_decoder(slots, b, false), "another active slot counts even during a KV wait");
+        slots[1 - b] = {false, true};
+        check(!only_decoder(slots, b, false), "suspended prompt");
+        slots[1 - b] = {};
+        check(only_decoder(slots, b, false), "return to one decoder");
+        slots[b] = {};
+    }
+    struct Peer {
+        int rows;
+        int max_window() const { return 4; }
+        int max_lookup_window() const { return rows; }
+        bool copy_drafts() const { return true; }
+        bool measured_rounds() const { return true; }
+    };
+    check(peer_lookup_rows(Peer{4}) == 0 && peer_lookup_rows(Peer{16}) == 16 &&
+          peer_lookup_rows(Peer{32}) == 32 && peer_lookup_rows(Peer{64}) == 32, "respect verified history width");
+
     WideVerify policy;
     check(policy.rows(0, false) == 32, "full width before measurements");
     check(policy.rows(0, true) == 16 && policy.rows(1, true) == 16, "RAM guard narrows immediately");

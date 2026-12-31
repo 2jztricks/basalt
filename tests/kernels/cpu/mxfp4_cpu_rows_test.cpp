@@ -12,7 +12,6 @@
 #include "basalt/platform/clock.hpp"
 #include "basalt/platform/compiler.hpp"
 #include "../../../src/kernels/cpu/sectors/landing.hpp"
-#include "relu2_reference.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -330,7 +329,7 @@ int check_sector_pool(const std::vector<uint8_t>& weights, float cap) {
     }
     pool.run_split_multi_native(f, &job, 1);
     if (cap == 16.f) {
-        // Dense down still uses signed Q8_0. Change the reference only for the sector dispatch.
+        // R79 keeps the signed Q8_0 reference for both dense and rearranged rows.
         alignas(64) float ff[T][FF];
         float* hidden[T];
         for (int t = 0; t < T; ++t) hidden[t] = ff[t];
@@ -342,8 +341,6 @@ int check_sector_pool(const std::vector<uint8_t>& weights, float cap) {
             float* y = got[t];
             cpu::native_down_rows(f, job.blob, &q, 1, &y, 0, H);
             if (std::memcmp(got[t], ref[t], sizeof(ref[t]))) return 1;
-            if (!relu2_reference::apply(weights.data(), ff[t], ref[t])) return 1;
-            if (!std::memcmp(got[t], ref[t], sizeof(ref[t]))) return 1;
         }
     }
     Placement work;
@@ -390,28 +387,29 @@ int check_sectors(bool bench) {
         std::vector<float> w(n), x(n), out(rows);
         std::vector<uint8_t> input(ggml_row_size(GGML_TYPE_Q8_0, n));
         Plan plan;
-        // Reuse the same plan across signed zero, ties, underflow, invalid values and partial tiles.
-        const float cut = 255.f * 0x1p-23f;
-        const float inf = std::numeric_limits<float>::infinity();
-        for (float bad : {-1.f, -std::numeric_limits<float>::denorm_min(), std::nextafter(256.f, inf),
-                          inf, -inf, std::numeric_limits<float>::quiet_NaN()}) {
-            std::fill(x.begin(), x.end(), 256.f);
-            x.back() = bad;
+        // R79 takes prequantized Q8_0 blocks. Negative codes, nonfinite scales and
+        // scales over four must invalidate a reused plan before it can read sectors.
+        for (uint16_t bad : {0x4401, 0x7c00, 0xfc00, 0x7e00, 0x8001}) {
+            std::memcpy(input.data() + input.size() - 34, &bad, 2);
             plan.valid = true;
-            if (prepare_relu2(x.data(), plan) || plan.valid) return 1;
+            prepare(input.data(), plan);
+            if (plan.valid) return 1;
         }
-        std::fill(x.begin(), x.end(), -0.f);
-        x[0] = 127.5f;
-        x[1] = 128.5f;
-        x[2] = 254.5f;
-        x[3] = 255.f;
-        x[63] = std::nextafter(cut, 0.f);
-        x[64] = cut;
-        x[96] = 127.f * 0x1p-25f;
-        x.back() = 256.f;
-        if (!prepare_relu2(x.data(), plan) || !plan.valid || plan.terms[0][0][0].input != 0xfffe8080u) return 1;
+        std::fill(input.begin(), input.end(), 0);
+        const uint16_t scale = 0x4400;
+        std::memcpy(input.data(), &scale, 2);
+        input[2] = 127;
+        input[3] = 128;
+        prepare(input.data(), plan);
+        if (plan.valid) return 1;
+        input[3] = 0;
+        input[33] = 1;
+        prepare(input.data(), plan);
+        if (!plan.valid || plan.mask[0] != 0x80000001u || plan.mask[1] != 0) return 1;
+        const auto* dot = ggml_get_type_traits_cpu(GGML_TYPE_MXFP4);
         std::vector<float> sector_ref(rows);
-        if (!relu2_reference::apply(weights.data(), x.data(), sector_ref.data())) return 1;
+        for (int r = 0; r < rows; ++r)
+            dot->vec_dot(n, &sector_ref[r], 0, weights.data() + r * kStride, 0, input.data(), 0, 1);
         std::fill(out.begin(), out.end(), -12345.f);
         apply(packed->data, plan, out.data(), 1, 65);
         if (out[0] != -12345.f || out[65] != -12345.f) return 1;
@@ -419,7 +417,6 @@ int check_sectors(bool bench) {
         apply(packed->data, plan, out.data(), 65, rows);
         if (std::memcmp(out.data(), sector_ref.data(), rows * sizeof(float))) return 1;
         double max_abs = 0, max_rel = 0;
-        const auto* dot = ggml_get_type_traits_cpu(GGML_TYPE_MXFP4);
         for (int sparsity : {0, 50, 82, 95, 100}) {
             for (float& v : x) v = (int) (rng() % 100) < sparsity ? 0.f : (rng() % 1024) / 1024.f;
             ggml_get_type_traits_cpu(GGML_TYPE_Q8_0)->from_float(x.data(), input.data(), n);

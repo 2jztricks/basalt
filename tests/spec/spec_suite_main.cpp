@@ -1,3 +1,12 @@
+#ifdef BASALT_NANO_R86
+// The standalone policy tests do not link the GPU MTP producer.
+// Reproduce its cold per-thread state, with probability correction disabled.
+namespace basalt::spec {
+thread_local float ns_prob[3], ns_orig[3];
+thread_local int ns_prob_n=0, ns_prob_mode=0;
+}
+#endif
+
 #include "../common/suite_main.hpp"
 
 int run_suffix_drafter_test();

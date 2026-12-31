@@ -50,6 +50,23 @@ private:
     int64_t retry_at_ = 0;
 };
 
+// Only the selected session can authorize history rows beyond the neural
+// window. A batch packing limit or a scoring width is not that permission.
+template<class Session> inline int peer_lookup_rows(const Session& s) {
+    if (s.max_window() < 4 || !s.copy_drafts() || !s.measured_rounds()) return 0;
+    const int rows = std::min(WideVerify::kRows, s.max_lookup_window());
+    return rows >= WideVerify::kRows / 2 ? rows : 0;
+}
+
+// A KV wait or a suspended prompt can leave a single ready decoder.
+template<class Slots> inline bool only_decoder(const Slots& slots, int b, bool admitting) {
+    const auto& selected = slots[b];
+    if (admitting || !selected.active) return false;
+    for (const auto& sl : slots)
+        if (&sl != &selected && (sl.active || sl.partial)) return false;
+    return true;
+}
+
 // A matching suffix or repeated record proposes plain ids, never draws from
 // the draft distribution. The target still samples each row at its absolute
 // counter and discards the suffix starting at the first disagreement.

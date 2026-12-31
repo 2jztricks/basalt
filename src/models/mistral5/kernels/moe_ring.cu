@@ -1,3 +1,6 @@
+#include <cstdio>
+#include <stdexcept>
+#include <string>
 // src/models/mistral5/kernels/moe_ring.cu - the experts off the card: the ring that hands a window's rows to the host and the merge
 // that takes the host's rows back (basalt/models/mistral5/kernels.hpp).
 #include "basalt/models/mistral5/kernels.hpp"
@@ -32,6 +35,11 @@ struct Q81 {
     __half2 ds;
     int8_t qs[32];
 };
+static_assert(sizeof(Q81) == 36);
+
+__device__ __forceinline__ bool valid_expert(int id) {
+    return static_cast<unsigned>(id) < 512u;
+}
 
 __device__ __forceinline__ void quantize_latent(const float* lat, Q81* q8, int i) {
     // Match native_mmvq.cu (--use_fast_math) FTZ butterfly and div.approx scale/code bits exactly.
@@ -52,6 +60,19 @@ __device__ __forceinline__ void quantize_latent(const float* lat, Q81* q8, int i
     if (i % 32 == 0) q8[i / 32].ds = bk::q8_1_ds(d, sum);
 }
 
+#ifdef BASALT_NANO_R86
+// The mapped input holds all float rows followed by 24 signed Q8_1 blocks per row.
+// A complete warp owns each block so the shuffle order matches the device plan.
+template<int Threads>
+__device__ __forceinline__ void ring_q8_tail(const float* x, float* x_m, int rows, int layer, int r, int first) {
+    static_assert(Threads % 32 == 0 && 768 % Threads == 0);
+    if (layer >= 28 || rows > 32) return;
+    auto* tail = reinterpret_cast<Q81*>(x_m + rows * 768);
+    for (int i = first; i < 768; i += Threads)
+        quantize_latent(x, tail, r * 768 + i);
+}
+#endif
+
 // Only warps 0 and 1 publish. Any additional warps have zero blob and
 // still participate in the CTA barrier.
 __device__ __forceinline__ void plan_small(const int32_t* ids, int pairs, const unsigned long long* tab,
@@ -61,13 +82,13 @@ __device__ __forceinline__ void plan_small(const int32_t* ids, int pairs, const 
     const int lane = t & 31, warp = t >> 5;
     const int a_raw = lane < pairs ? ids[lane] : -1;
     const int b_raw = lane + 32 < pairs ? ids[lane + 32] : -1;
-    const bool a_ok = a_raw >= 0 && a_raw < 512;
-    const bool b_ok = b_raw >= 0 && b_raw < 512;
+    const bool a_ok = valid_expert(a_raw);
+    const bool b_ok = valid_expert(b_raw);
     const int a = a_ok ? a_raw : 0;
     const int b = b_ok ? b_raw : 0;
     const int raw = warp ? b_raw : a_raw;
     const int id = warp ? b : a;
-    const unsigned long long blob = (t < pairs && raw >= 0 && raw < 512) ? tab[id] : 0;
+    const unsigned long long blob = (t < pairs && valid_expert(raw)) ? tab[id] : 0;
     unsigned lt0 = 0, lt1 = 0;
     unsigned eq0 = __ballot_sync(~0u, a_ok), eq1 = __ballot_sync(~0u, b_ok);
 #pragma unroll
@@ -138,7 +159,7 @@ __global__ void __launch_bounds__(32 * W) plan_q8_wide_kernel(const int32_t* ids
     }
     const int lane = t & 31, warp = t >> 5;
     const int raw = t < pairs ? ids[t] : -1;
-    const bool ok = raw >= 0 && raw < 512;
+    const bool ok = valid_expert(raw);
     const int id = ok ? raw : 0;
     const unsigned long long blob = ok ? tab[id] : 0;
     __shared__ unsigned bits[W][9], active[W], leaders[W];
@@ -203,7 +224,7 @@ __device__ __forceinline__ void ring_rows(const int32_t* __restrict__ ids, int r
     const int i = r * 10 + lane;
     const bool valid = r < rows && lane < 10;
     const int e = valid ? ids[i] : -1;
-    const bool send = __any_sync(~0u, e >= 0 && !tab[e]);
+    const bool send = __any_sync(~0u, valid_expert(e) && !tab[e]);
     if (!__syncthreads_or(send)) return;
 
     const bool stopped = t == rows * 32 && bk::doorbell_load_acquire(&bell->abort);
@@ -222,6 +243,9 @@ __device__ __forceinline__ void ring_rows(const int32_t* __restrict__ ids, int r
     if (__syncthreads_or(stopped)) return;
     if (valid) ids_m[i] = e;
     if (send) {
+#ifdef BASALT_NANO_R86
+        ring_q8_tail<32>(x, x_m, rows, layer, r, lane);
+#endif
         float4* dst = reinterpret_cast<float4*>(x_m + 768 * r);
 #pragma unroll
         for (int j = 0; j < 6; ++j) dst[lane + j * 32] = row[j];
@@ -251,7 +275,7 @@ __device__ __forceinline__ void ring_visit(const int32_t* __restrict__ ids, int 
     __syncthreads();
     for (int i = threadIdx.x; i < n; i += kRingThreads) {
         const int e = ids[i];
-        if (e >= 0 && !tab[e] && !(has && has[e])) {   // (the peer card's pairs, where `has` says so, do not ring)
+        if (valid_expert(e) && !tab[e] && !(has && has[e])) {   // (the peer card's pairs, where `has` says so, do not ring)
             atomicOr(&off_rows[i / k / 32], 1u << (i / k % 32));
             any = 1;
         }
@@ -269,12 +293,16 @@ __device__ __forceinline__ void ring_visit(const int32_t* __restrict__ ids, int 
     if (stopped) return;
     for (int i = threadIdx.x; i < n; i += kRingThreads) {
         const int e = ids[i];
-        ids_m[i] = has && e >= 0 && has[e] ? -1 : e;   // the peer card's pairs are not the host's
+        ids_m[i] = has && valid_expert(e) && has[e] ? -1 : e;   // the peer card's pairs are not the host's
     }
     for (int r = 0; r < rows; ++r) {
         if (!(off_rows[r / 32] >> (r % 32) & 1)) continue;
         const float* src = x + (size_t) r * width;
         float* dst = x_m + (size_t) r * width;
+#ifdef BASALT_NANO_R86
+        if (mode == 1u && width == 768)
+            ring_q8_tail<kRingThreads>(x, x_m, rows, layer, r, threadIdx.x);
+#endif  // BASALT_NANO_R86
         if (width == 3 * kRingThreads) {
             const int t = threadIdx.x;
             const float a = src[t], b = src[t + kRingThreads], c = src[t + 2 * kRingThreads];
@@ -289,6 +317,90 @@ __device__ __forceinline__ void ring_visit(const int32_t* __restrict__ ids, int 
     __syncthreads();
     if (threadIdx.x == 0) bk::doorbell_store_release(&bell->ring, mode | (uint32_t) layer << 8 | (uint32_t) rows << 16);
 }
+
+#ifdef BASALT_NANO_R86
+__device__ __forceinline__ float warp_sum(float v) {
+#pragma unroll
+    for (int o = 16; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+    return v;
+}
+
+// The block's sum of v (every thread gets it), in a fixed order.
+__device__ float block_sum(float v) {
+    __shared__ float part[kRingThreads / 32];
+    __shared__ float total;
+    v = warp_sum(v);
+    if ((threadIdx.x & 31) == 0) part[threadIdx.x >> 5] = v;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        float s = 0.f;
+        for (int i = 0; i < kRingThreads / 32; ++i) s += part[i];
+        total = s;
+    }
+    __syncthreads();
+    const float r = total;
+    __syncthreads();
+    return r;
+}
+
+__global__ void __launch_bounds__(256) merged_rms_kernel(const int32_t* ids, int rows, const unsigned long long* tab,
+       const float* host, const float* local, MoeBell* bell, const uint32_t* seq, const char* warm, size_t warm_bytes,
+       PeerLink link, const float* weight, const float* norm, float eps, float* dst) {
+    const int r=blockIdx.x, t=threadIdx.x;
+    if(r>=rows){
+        int off=0;
+        for(int i=t;i<rows*10;i+=256) off|=valid_expert(ids[i]) && !tab[ids[i]] && !(link.has && link.has[ids[i]]);
+        if(!__syncthreads_or(off))return;
+        const size_t lines=warm_bytes/128,per=(lines+kWarmBlocks-1)/kWarmBlocks;
+        const size_t l0=(r-rows)*per;
+        for(size_t l=l0+t;l<lines && l<l0+per;l+=256)asm volatile("prefetch.global.L2 [%0];"::"l"(warm+l*128));
+        return;
+    }
+    __shared__ const float* ptr[10];
+    __shared__ int ram_ready;
+    int wait=0;
+    if(t<10){
+        const int e=ids[10*r+t];
+        const float* src=local;
+        if(valid_expert(e) && !tab[e]){
+            const int peer=link.has ? link.has[e] : 0;
+            if(!peer) {wait=1;src=host;}
+            else if(load_flag(peer==2?link.second.done:link.done)>=load_flag(link.sent))
+                src=peer==2?link.second.rows:link.rows;
+        }
+        ptr[t]=src;
+    }
+    if(__syncthreads_or(wait)){
+        if(t==0)ram_ready=bk::doorbell_spin(&bell->done,*seq,&bell->abort,8);
+        __syncthreads();
+        if(t<10 && !ram_ready && ptr[t]==host)ptr[t]=local;
+        __syncthreads();
+    }
+    float ev[10][3], w[10];
+#pragma unroll
+    for(int j=0;j<10;j++){
+        const int p=r*10+j;
+        w[j]=weight[p];
+        const float* src=ptr[j];
+#pragma unroll
+        for(int c=0;c<3;c++){
+            const int i=p*768+t+c*256;
+            ev[j][c]=(src==local)?local[i]:__ldcv(src+i);
+        }
+    }
+    float ss=0.f,v[3];
+#pragma unroll
+    for(int c=0;c<3;c++){
+        v[c]=0.f;
+#pragma unroll
+        for(int j=0;j<10;j++)v[c]+=w[j]*ev[j][c];
+        ss+=v[c]*v[c];
+    }
+    const float inv=1.f/sqrtf(block_sum(ss)/768.f+eps);
+#pragma unroll
+    for(int c=0;c<3;c++)dst[r*768+t+c*256]=v[c]*inv*norm[t+c*256];
+}
+#endif  // BASALT_NANO_R86
 
 __global__ void __launch_bounds__(kRingThreads) moe_ring_kernel(const int32_t* __restrict__ ids, int rows, int k,
                                                                 const unsigned long long* __restrict__ tab,
@@ -330,7 +442,7 @@ int warm_threshold(int rows, int k, int width, size_t warm_bytes, const uint8_t*
 __device__ __forceinline__ void warm_layer(const int32_t* ids, const unsigned long long* tab, const uint8_t* peer,
                                            int n, int first, const char* warm, size_t warm_bytes, int need) {
     int off = 0;
-    for (int i = threadIdx.x; i < n; i += kRingThreads) off |= ids[i] >= 0 && !tab[ids[i]] && !(peer && peer[ids[i]]);
+    for (int i = threadIdx.x; i < n; i += kRingThreads) off |= valid_expert(ids[i]) && !tab[ids[i]] && !(peer && peer[ids[i]]);
     // Small windows have one thread per pair. At larger widths need is one,
     // so a thread covering several pairs still gives the original any-miss test.
     if (__syncthreads_count(off) < need) return;
@@ -352,7 +464,7 @@ __global__ void __launch_bounds__(kRingThreads) moe_merge_kernel(const int32_t* 
         return;
     }
     const int e = ids[p];
-    if (e < 0 || tab[e]) return;
+    if (!valid_expert(e) || tab[e]) return;
     const int peer = link.has != nullptr ? link.has[e] : 0;   // a peer card's pair (1: the link's card, 2: its second): the flag was waited for (peer_wait)
     __shared__ uint32_t taken;
     if (threadIdx.x == 0)
@@ -423,7 +535,7 @@ moe_merge_combine_kernel(const int32_t* __restrict__ ids, const float* __restric
         const int e = t < kK ? ids[p] : -1;
         if (t < kK) s_w[t] = weights[p];
         // The first warp gathers the ten picks. Only lane zero acquires the reply.
-        uint32_t mask = __ballot_sync(~0u, e >= 0 && !tab[e]);
+        uint32_t mask = __ballot_sync(~0u, valid_expert(e) && !tab[e]);
         if (!t) {
             if (mask && !bk::doorbell_spin(&bell->done, *seq, &bell->abort, 8)) mask = 0;
             s_off_mask = mask;
@@ -499,8 +611,8 @@ void moe_ring_plan_q8(const int32_t* ids, int rows, const unsigned long long* ta
 void moe_ring(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* x, int width, int layer,
               float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, void* stream, bool peer_only, const uint8_t* peer_has) {
     if (rows <= 0) return;
-    if (rows > kBatchCap || rows * k > 16 * kBatchCap || layer < 0 || layer > 0xff)
-        basalt::throw_runtime("mistral5 moe_ring: rows, pairs or layer");
+    if (rows > kBatchCap || k <= 0 || k > 16 * kBatchCap / rows || width <= 0 || layer < 0 || layer > 0xff)
+        basalt::throw_runtime("mistral5 moe_ring: rows, pairs, width or layer");
     if (rows <= 4 && k == 10 && width == 768 && !peer_only && !peer_has && x && x_m &&
         !((reinterpret_cast<uintptr_t>(x) | reinterpret_cast<uintptr_t>(x_m)) & 15u)) {
         moe_ring_kernel_rows<<<1, (rows + 1) * 32, 0, (cudaStream_t) stream>>>(ids, rows, tab, x, layer, x_m, ids_m,
@@ -540,4 +652,16 @@ void moe_merge_combine(const int32_t* ids, const float* weights, int rows, const
     check("moe_merge_combine");
 }
 
+#ifdef BASALT_NANO_R86
+void moe_merge_rms(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* host_rows, float* out,
+               int width, MoeBell* bell, const uint32_t* seq, void* stream, const void* warm, size_t warm_bytes,
+               const PeerLink& link, const float* weights, const float* norm, float eps, float* dst) {
+    if(k!=10 || width!=768 || rows<=0)throw std::runtime_error("merged RMS shape");
+    if(link.has)peer_wait(link,stream,warm,warm_bytes);
+    const int warmers=warm && warm_bytes ? kWarmBlocks:0;
+    merged_rms_kernel<<<rows+warmers,256,0,(cudaStream_t)stream>>>(ids,rows,tab,host_rows,out,bell,seq,
+        static_cast<const char*>(warm),warm_bytes,link,weights,norm,eps,dst);
+    check("merged_rms");
+}
+#endif  // BASALT_NANO_R86
 }  // namespace basalt::models::mistral5

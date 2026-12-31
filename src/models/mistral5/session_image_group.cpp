@@ -22,7 +22,9 @@ bool Session::prefill_image_groups() const {
 model::Result Session::read_image_group(const model::PrefillImageSpan* images, int n_images,
                                         const model::PrefillCallbacks& callbacks, const model::PrefillTextSpan* text) {
     ImageGroupPlan plan;
-    if (!prefill_image_groups() ||
+    // An intervening text span needs the preceding image committed to the session history.
+    // Ask the normal span loop to handle that sequence in order.
+    if (text || !prefill_image_groups() ||
         !image_group_plan(images, n_images, chunk_from(), m_.slots() == 1, m_.tp2(), m_.vram_loan(),
                           adapter_ == adapter::Bank::kBase, plan, text))
         return {model::Status::NotImplemented, "mistral5: these prompt spans use the ordinary prompt path"};

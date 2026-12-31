@@ -11,12 +11,16 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 namespace basalt::models::mistral5 {
 
 bool PromptPath::alloc_gdp_tc_buf(std::string& err) {
     gdp_tc_scr_ = nullptr, gdp_tc_bytes_ = 0;
+    // Keep the tuned sequential recurrence unless explicitly testing tensor-core scans.
+    const char* tc = std::getenv("NS_R79_TC");
+    if (!tc || std::atoi(tc) == 0) return true;
     const Geometry& g = m_.geo();
     const int chunks = gdp_tc_choose_chunks(rows_, g.gdp.n, g.gdp.heads, boundary_ >= 0);
     const uint64_t b = chunks ? gdp_scan_tc_prompt_strip_bytes(g.gdp, chunks) : 0;

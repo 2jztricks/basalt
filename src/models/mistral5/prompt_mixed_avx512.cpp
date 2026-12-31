@@ -93,27 +93,10 @@ inline Bits pack(int64_t v, int e, bool& valid) {
     uint32_t raw = uint32_t((u << (63 - bit)) >> 40);
     return (uint32_t(pos - 1) << 23) + raw + (v < 0 ? 0x80000000u : 0u);
 }
-// Read the eight four-input groups for one row. The MMA emulator pairs
-// coordinates i and i + 16 in each word. Both index tables repeat after 16.
-inline I sector_values(const uint8_t* p, int row) {
-    const __m256i pos = _mm256_setr_epi32(0, 64, 128, 192, 256, 320, 384, 448);
-    // Gather aligned words so the final pair cannot cross the end of the plane.
-    const auto* base = reinterpret_cast<const int*>(p - ((row & 8) >> 2));
-    const __m256i lo = _mm256_i32gather_epi32(base, pos, 1);
-    const __m256i hi = _mm256_i32gather_epi32(base + 128, pos, 1);
-    __m256i w = (row & 8) ? _mm256_blend_epi16(_mm256_srli_epi32(lo, 16), hi, 0xaa)
-                          : _mm256_blend_epi16(lo, _mm256_slli_epi32(hi, 16), 0xaa);
-    if (row & 16) w = _mm256_srli_epi16(w, 4);
-    const __m128i a = _mm256_castsi256_si128(w), b = _mm256_extracti128_si256(w, 1);
-    return _mm512_cvtepu8_epi16(_mm256_set_m128i(_mm_unpackhi_epi8(a, b), _mm_unpacklo_epi8(a, b)));
-}
-template<bool Sectors = false>
-inline Bits fma32(Bits c, const Tile& x, const uint8_t* w, bool& valid, int row = 0, int b = 0) {
+inline Bits fma32(Bits c, const Tile& x, const uint8_t* w, bool& valid) {
     if (!x.any)
         return c;
-    using namespace kernels::cpu::sectors;
-    const uint8_t* src = Sectors ? stripe(w, row, b) : w;
-    const uint8_t e = Sectors ? power(src, row, b) : w[0];
+    const uint8_t e = w[0];
     const int scale = x.scale + e;
     // Check the actual product quantum. In integer units every nonzero contribution is
     // at least 2^-126. Even 4096 same-sign terms stay below 2^(22 + 12 + 90).
@@ -121,7 +104,7 @@ inline Bits fma32(Bits c, const Tile& x, const uint8_t* w, bool& valid, int row 
         valid = false;
         return c;
     }
-    I idx = Sectors ? sector_values(word(src, row, b), row) : unpack(w + 1);
+    I idx = unpack(w + 1);
     I vals = _mm512_permutexvar_epi16(idx, _mm512_load_si512(weights));
     if ((c & 0x7fffffffu) == 0)
         return pack(dot(x, vals), scale, valid);
@@ -164,12 +147,22 @@ template <int K, bool Sectors = false> bool multiply(const uint8_t* w, const uin
         if (!prepare(t[b], code + 32 * b, scales[b]))
             return false;
     bool valid = true;
+    // The R79 plane interleaves 128 outputs. Restore a single canonical row
+    // before applying the very same mixed-format dot and rounding as flat weights.
+    if constexpr (Sectors)
+        static_assert(blocks * 17 == kernels::cpu::sectors::kStride);
+    alignas(64) uint8_t restored[Sectors ? kernels::cpu::sectors::kStride : 1];
     for (int n = 0; n < rows; ++n) {
-        Bits c = 0;
-        for (int b = 0; b < blocks; ++b) {
-            c = fma32<Sectors>(c, t[b], w, valid, n, b);
-            if constexpr (!Sectors) w += 17;
+        const uint8_t* row;
+        if constexpr (Sectors) {
+            kernels::cpu::sectors::restore_row(w, n, restored);
+            row = restored;
+        } else {
+            row = w + n * blocks * 17;
         }
+        Bits c = 0;
+        for (int b = 0; b < blocks; ++b)
+            c = fma32(c, t[b], row + b * 17, valid);
         dst[n] = std::bit_cast<float>(c);
     }
     return valid;
