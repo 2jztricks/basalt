@@ -1,0 +1,10 @@
+Public commit  cd096eab3f50c2d115021750a49080679c10d222
+Git tree       a52d9384cf65e812fa196ddc3c6bb01c3572b85b
+Tracked edits  0
+Target         Linux x86_64, CUDA sm_120
+GCC            13.3.0
+Build          Release, stripped
+SHA-256 of installed test binaries
+a12c41abc6309acc1f53489372b39db1729ff6bf69b2507724e644028bd4c550  basalt
+23ef244a852357c231e2ea0d39ca4fc23d18d4fbe7a9e9e420cded330e15cbfe  basalt-device
+6cf1b8ddae3707e4c86d10485c9f3c9b913d65cf082c84cff5527ad1918478d8  basalt-vision

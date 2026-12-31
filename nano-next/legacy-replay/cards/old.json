@@ -1,0 +1,192 @@
+[
+ {
+  "run": 1,
+  "result": {
+   "model": "breadchonk-v4",
+   "gpu": "RTX 5080 + RTX 5060 Ti",
+   "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+   "build": "v0.12.0 \u00b7 ed63c28c0d-dirty",
+   "rows": {
+    "conv": {
+     "tps": 260.2,
+     "n": 1182,
+     "acc": 50.66115702479339,
+     "len": 2.077328646748682,
+     "est": false
+    },
+    "struct": {
+     "tps": 1067.6,
+     "n": 6745,
+     "acc": 97.05837755875663,
+     "len": 19.607558139534884,
+     "est": false
+    },
+    "prose": {
+     "tps": 258.2,
+     "n": 961,
+     "acc": 44.49197860962567,
+     "len": 1.763302752293578,
+     "est": false
+    },
+    "prefill": {
+     "tps": 3104.8,
+     "n": 14030,
+     "est": false
+    }
+   },
+   "at": 1798741318481
+  }
+ },
+ {
+  "run": 2,
+  "result": {
+   "model": "breadchonk-v4",
+   "gpu": "RTX 5080 + RTX 5060 Ti",
+   "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+   "build": "v0.12.0 \u00b7 ed63c28c0d-dirty",
+   "rows": {
+    "conv": {
+     "tps": 272.6,
+     "n": 1079,
+     "acc": 50.872359963269055,
+     "len": 2.0552380952380953,
+     "est": false
+    },
+    "struct": {
+     "tps": 1081.8,
+     "n": 6745,
+     "acc": 98.57076994006455,
+     "len": 20.377643504531722,
+     "est": false
+    },
+    "prose": {
+     "tps": 268.4,
+     "n": 874,
+     "acc": 49.938042131350684,
+     "len": 1.8556263269639066,
+     "est": false
+    },
+    "prefill": {
+     "tps": 7094.5,
+     "n": 14030,
+     "est": false
+    }
+   },
+   "at": 1798741335608
+  }
+ },
+ {
+  "run": 3,
+  "result": {
+   "model": "breadchonk-v4",
+   "gpu": "RTX 5080 + RTX 5060 Ti",
+   "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+   "build": "v0.12.0 \u00b7 ed63c28c0d-dirty",
+   "rows": {
+    "conv": {
+     "tps": 279.3,
+     "n": 1133,
+     "acc": 50.38363171355499,
+     "len": 2.0904059040590406,
+     "est": false
+    },
+    "struct": {
+     "tps": 1059.9,
+     "n": 6745,
+     "acc": 97.65983481186908,
+     "len": 18.73611111111111,
+     "est": false
+    },
+    "prose": {
+     "tps": 265.2,
+     "n": 961,
+     "acc": 46.03340292275574,
+     "len": 1.8480769230769232,
+     "est": false
+    },
+    "prefill": {
+     "tps": 7095.5,
+     "n": 14030,
+     "est": false
+    }
+   },
+   "at": 1798741353319
+  }
+ },
+ {
+  "run": 4,
+  "result": {
+   "model": "breadchonk-v4",
+   "gpu": "RTX 5080 + RTX 5060 Ti",
+   "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+   "build": "v0.12.0 \u00b7 ed63c28c0d-dirty",
+   "rows": {
+    "conv": {
+     "tps": 287.4,
+     "n": 1200,
+     "acc": 54.09282700421941,
+     "len": 2.146690518783542,
+     "est": false
+    },
+    "struct": {
+     "tps": 1094.2,
+     "n": 6745,
+     "acc": 98.61687413554634,
+     "len": 20.5640243902439,
+     "est": false
+    },
+    "prose": {
+     "tps": 267.6,
+     "n": 907,
+     "acc": 47.90011350737798,
+     "len": 1.8701030927835052,
+     "est": false
+    },
+    "prefill": {
+     "tps": 7091.6,
+     "n": 14030,
+     "est": false
+    }
+   },
+   "at": 1798741370861
+  }
+ },
+ {
+  "run": 5,
+  "result": {
+   "model": "breadchonk-v4",
+   "gpu": "RTX 5080 + RTX 5060 Ti",
+   "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+   "build": "v0.12.0 \u00b7 ed63c28c0d-dirty",
+   "rows": {
+    "conv": {
+     "tps": 277,
+     "n": 1181,
+     "acc": 51.01867572156197,
+     "len": 2.036206896551724,
+     "est": false
+    },
+    "struct": {
+     "tps": 1082.9,
+     "n": 6745,
+     "acc": 98.38907640380485,
+     "len": 20.316265060240966,
+     "est": false
+    },
+    "prose": {
+     "tps": 260.6,
+     "n": 944,
+     "acc": 47.362514029180694,
+     "len": 1.8084291187739463,
+     "est": false
+    },
+    "prefill": {
+     "tps": 7095.9,
+     "n": 14030,
+     "est": false
+    }
+   },
+   "at": 1798741388811
+  }
+ }
+]

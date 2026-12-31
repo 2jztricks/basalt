@@ -1,0 +1,14 @@
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 148, RAM 364, file 0; main card copies 95 (10804 MiB free as the tier opened)
+basalt mistral5: VRAM expert tier seed: 2755 of 2755 copy slots filled from the 364 experts a layer held in RAM
+NS_WIDTH_PLAN plan=2
+NS_JOINT early=4 part=3072 limit=4 mask=fffff routed=20
+NS_ASYM warm=72 path=2
+NS_ASYM plan layers=32/32 near=13824 far=4608 bytes=467140608 free=1401356288 mode=2
+NS_BRANCH mode=2 sets=4 bytes=77856768
+NS peer shared=1 coalesced=1
+NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+NS_BRANCH launch rows=1 id=1
+NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+NS_BRANCH launch rows=1 id=2
+NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+NS_ASYM projection rows=1 primary=0 helper=1 split=15360+3072

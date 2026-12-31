@@ -1,0 +1,36 @@
+12-31 20:14:18 NS_WIDTH_PLAN plan=2
+12-31 20:14:18 NS_JOINT early=4 part=3072 limit=4 mask=fffff routed=20
+12-31 20:14:18 NS_ASYM warm=72 path=2
+12-31 20:14:18 NS_ASYM plan layers=32/32 near=13824 far=4608 bytes=467140608 free=1401356288 mode=2
+12-31 20:14:18 NS_BRANCH mode=2 sets=4 bytes=77856768
+12-31 20:14:20 NS peer shared=1 coalesced=1
+12-31 20:14:21 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:14:21 NS_BRANCH launch rows=1 id=1
+12-31 20:14:21 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:14:21 NS_BRANCH launch rows=1 id=2
+12-31 20:14:21 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:14:21 NS_ASYM projection rows=1 primary=0 helper=1 split=15360+3072
+12-31 20:19:30 NS_WIDTH_PLAN plan=2
+12-31 20:19:30 NS_JOINT early=4 part=3072 limit=4 mask=fffff routed=20
+12-31 20:19:30 NS_ASYM warm=72 path=2
+12-31 20:19:30 NS_ASYM plan layers=32/32 near=13824 far=4608 bytes=467140608 free=1401356288 mode=2
+12-31 20:19:30 NS_BRANCH mode=2 sets=4 bytes=77856768
+12-31 20:19:32 NS peer shared=1 coalesced=1
+12-31 20:19:33 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:19:33 NS_BRANCH launch rows=1 id=1
+12-31 20:19:33 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:19:33 NS_BRANCH launch rows=1 id=2
+12-31 20:19:33 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:19:33 NS_ASYM projection rows=1 primary=0 helper=1 split=15360+3072
+12-31 20:21:32 NS_WIDTH_PLAN plan=2
+12-31 20:21:32 NS_JOINT early=4 part=3072 limit=4 mask=fffff routed=20
+12-31 20:21:32 NS_ASYM warm=72 path=2
+12-31 20:21:32 NS_ASYM plan layers=32/32 near=13824 far=4608 bytes=467140608 free=1401356288 mode=2
+12-31 20:21:33 NS_BRANCH mode=2 sets=4 bytes=77856768
+12-31 20:21:37 NS peer shared=1 coalesced=1
+12-31 20:21:38 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:21:38 NS_BRANCH launch rows=1 id=1
+12-31 20:21:38 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:21:38 NS_BRANCH launch rows=1 id=2
+12-31 20:21:38 NS_ASYM projection rows=1 primary=0 helper=1 split=13824+4608
+12-31 20:21:38 NS_ASYM projection rows=1 primary=0 helper=1 split=15360+3072

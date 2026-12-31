@@ -4,6 +4,12 @@
 
 Build the PR once. Its implementation includes projection balancing, expert and CPU work, draft verification, prompt reads and prefetch. The earlier patches below are historical records. Applying them to the PR would duplicate changes.
 
+## Reproduce the tuned fork
+
+[Build the Nano.3 fork and replay the earlier 290+ Conversation result](legacy-replay/) · [Compare the two implementations](legacy-replay/#review-the-port) · [Clean build cards and results](legacy-replay/#clean-build-check)
+
+The archived tuning targets a specific pair of GPUs. The upstream PR measures the pair at runtime. Each has a separate benchmark series.
+
 ## Previous measurements
 
 - [Projection-only PR and earlier console comparison](live/)
