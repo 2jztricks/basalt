@@ -33,6 +33,10 @@ int SessionRuntime::init_before_input() {
     lookup_full_series = session().full_series_only();
     policy.emplace(lookup, 0.03, timed, off_card, wide_solo);
     bpolicy.emplace(lookup, 0.03, timed, off_card, wide_solo);
+    if (timed && session().short_row_cost() > 0.) {
+        policy->price_rows(session().max_window(), session().short_row_cost(), session().long_row_cost());
+        bpolicy->price_rows(session().max_window(), session().short_row_cost(), session().long_row_cost());
+    }
     if (lookup_on()) sfx.emplace(std::max(1, o.suffix_draft), 64, (size_t) o.max_context + 4096, lookup_fill_cap());
     if (o.batch > 0) {
         bs.resize((size_t) o.batch);
