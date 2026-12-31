@@ -1,5 +1,8 @@
 # src/models/mistral5/mistral5.cmake - the Mistral 5 model: its kernels, its library and its tests.
-add_library(mistral5_kernels STATIC src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/moe_ring.cu src/models/mistral5/kernels/peer.cu
+add_library(mistral5_kernels STATIC src/models/mistral5/kernels/peer_projection.cu
+  src/models/mistral5/kernels/peer_publish.cu src/models/mistral5/kernels/peer_fold.cu
+  src/models/mistral5/kernels/peer_publish.cu src/models/mistral5/kernels/peer_fold.cu
+  src/models/mistral5/kernels/ops.cu src/models/mistral5/kernels/moe_ring.cu src/models/mistral5/kernels/peer.cu
   src/models/mistral5/kernels/sdsa.cu
   src/models/mistral5/kernels/streams.cu src/models/mistral5/kernels/vision.cu
   src/models/mistral5/kernels/tp_ops.cu src/models/mistral5/kernels/prefill_tp2_ops.cu
@@ -153,3 +156,6 @@ if(BUILD_TESTING)
   basalt_gpu_test(NAME mistral5_tp2_parity COMMAND mistral5_tp2_parity)
   set_tests_properties(mistral5_tp2_parity PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
 endif()
+
+target_sources(mistral5_kernels PRIVATE src/models/mistral5/kernels/peer_read.cu)
+target_sources(model_mistral5 PRIVATE src/models/mistral5/peer_read.cpp)
