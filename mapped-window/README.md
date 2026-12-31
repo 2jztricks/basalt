@@ -15,7 +15,7 @@ git checkout --detach 260aada98ebbf3d0e247e56f8ceb3e3a88904435
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_ARCHITECTURES=120-real -DBASALT_MODELS=mistral5 \
   -DBASALT_BUILD_BENCH=ON -DBUILD_TESTING=ON
-cmake --build build --parallel --target basalt basalt-bench mistral5_kernels_parity
+cmake --build build --parallel 12 --target basalt basalt-bench basalt-device basalt-vision python_env mistral5_kernels_parity
 build/mistral5_kernels_parity
 ```
 
@@ -36,14 +36,35 @@ with the pinned checkpoint. Its metadata and file hash can differ. Use one file 
 ```sh
 hf download chleba/breadchonk-nano-95b --revision 784bd1c54195feecb2a77a936db8fa1d108db0be --local-dir ./bread-v4
 PACK="$PWD/BreadChonk-Nano-95B-A7B-v4-MXFP4-MTP.basalt"
-python3 tools/convert/convert.py --checkpoint ./bread-v4 --out "$PACK" --workers 16
+.venv/bin/python tools/convert/convert.py --checkpoint ./bread-v4 --out "$PACK" --workers 16
 ```
+
+## Try the combined engine
+
+If you already have a compatible Nano pack, skip conversion and use its absolute path for `PACK`.
+For an ordinary two-card start, leave expert placement on automatic. The sample config listens on loopback.
+It enables conversation caching on disk. Set a private cache directory, or disable disk caching if you prefer.
+Run these commands from the fresh clone above with `PACK` set. They create a new `nano-console.json`.
+
+```sh
+git show origin/evidence/two-card:mapped-window/console.json | \
+  .venv/bin/python -c 'import json,sys
+cfg=json.load(sys.stdin)
+cfg["models"][0]["model"]=sys.argv[1]
+with open("nano-console.json","x") as f:
+    json.dump(cfg,f,indent=2)' "$PACK"
+bin/basalt config check nano-console.json
+bin/basalt serve --config nano-console.json
+```
+
+Open `http://127.0.0.1:8080/` on the same host. Stop the server before running standalone benchmarks.
+The freeze and profile options below are only for controlled tests. They hold placement fixed and can lower throughput.
 
 ## Reproduce the comparisons
 
 Build each listed revision in its own checkout. For each comparison, run A, B, B, A on the same host.
 Start each run with a fresh process. Placement was 2,581 primary and 4,524 peer copies, 33,000 MiB in RAM and zero disk spill. Keep the fixture order, CUDA device order and profile unchanged.
-The standalone comparison uses one repetition per launch. The companion comparison uses `-r 2`.
+The first two comparisons use one repetition per launch. The companion comparison uses `-r 2`.
 Use `REF` for the absolute path to the A build's `bin/basalt` when running the identity check from B.
 
 ```sh
@@ -52,7 +73,7 @@ bin/basalt-bench --model "$PACK" --fixtures data/bench/mistral5 \
   --kv int8 --pool-workers 11 --expert-cache 2600 --max-context 65536 \
   --max-running 2 --diag-tier-frozen --expert-profile data/profiles/mistral5-72x512.prof
 
-python3 tools/greedy_identity.py "$REF" bin/basalt --model "$PACK" --tokens 700 -- \
+.venv/bin/python tools/greedy_identity.py "$REF" bin/basalt --model "$PACK" --tokens 700 -- \
   --gpu 0,1 --gpu-mode peer --spec 4 --max-context 65536 --max-running 2 \
   --kv int8 --pool-workers 11 --expert-cache 2600 --diag-tier-frozen \
   --expert-profile data/profiles/mistral5-72x512.prof
@@ -62,6 +83,24 @@ Run numbers are in file names. Absolute model and log paths are shortened. Each 
 cold launches. Percentages use the unrounded mean of B divided by the unrounded mean of A, minus one.
 Small differences can be noise. The checks compare generated tokens with the baseline and kernel outputs
 with the prior implementation. They do not measure quality against the full-precision model.
+
+### All three changes against main
+
+[Results](combined/) for A `938e7c391287420485452794b800b3a8ae0010f6` and B `260aada98ebbf3d0e247e56f8ceb3e3a88904435`.
+
+The JSON fixture contains repeated text. A lone request can now verify longer copies. Each JSON window takes longer but yields many more tokens. The conversation and prose tests gain mainly from shorter windows. The greedy check returned the same 2,100 tokens in three requests.
+
+| Fixture | Mean tok/s A → B | Tokens per window A → B | Mean ms per window A → B |
+| --- | ---: | ---: | ---: |
+| Conversation | 153.4 → 173.6 | 1.85 → 1.90 | 12.07 → 10.91 |
+| Structured JSON | 155.0 → 295.5 | 3.30 → 12.38 | 21.29 → 41.89 |
+| Prose | 179.0 → 199.3 | 1.60 → 1.65 | 8.91 → 8.30 |
+
+| Fixture | ms per window, A B B A | Change | passes/s, A B B A | tok/s, A B B A | Change |
+| --- | --- | ---: | --- | --- | ---: |
+| Conversation | 12.066, 10.927, 10.902, 12.079 | -9.6% | 82.9, 91.5, 91.7, 82.8 | 153.5, 173.6, 173.6, 153.3 | +13.2% |
+| Structured JSON | 21.313, 42.183, 41.601, 21.272 | +96.7% | 46.9, 23.7, 24.0, 47.0 | 155.2, 294.8, 296.2, 154.8 | +90.7% |
+| Prose | 8.915, 8.313, 8.283, 8.905 | -6.9% | 112.2, 120.3, 120.7, 112.3 | 179.2, 198.8, 199.8, 178.8 | +11.3% |
 
 ### Mapped replies alone against main
 
@@ -90,8 +129,7 @@ See `1-base.json` through `4-base.json` here. Each cell averages two repetitions
 
 The five [console runs](page.json) and cards `run1.png` through `run5.png` are from `3be085beec` with
 automatic placement. The [example configuration](console.json) has a 1,048,576-token limit, two slots,
-INT8 KV and dynamic vision. Set the model and cache paths first, then use `bin/basalt serve --config console.json`
-and the console's benchmark. A configured limit is different from the number of prompt tokens in a fixture.
+INT8 KV and dynamic vision. Use the console's benchmark with the configuration above. A configured limit is different from the number of prompt tokens in a fixture.
 
 | Test (tok/s) | Median | Range |
 | --- | ---: | ---: |
