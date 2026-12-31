@@ -29,7 +29,10 @@ int SessionRuntime::init_before_input() {
     const bool wide_solo = o.gpus.cards.size() == 1 && sessions_.size() == 1 && session().max_window() == 4 &&
                            lookup >= basalt::spec::DraftPolicy::kMaxT &&
                            session().measured_rounds() && session().copy_drafts();
-    lookup_prompt_rows = wide_solo && !o.reproducible;
+    const bool wide_peer = sessions_.size() == 2 && o.gpus.mode == GpuMode::Peer &&
+                           session().max_greedy_lookup_window() > session().batch_rows() &&
+                           session().measured_rounds() && session().copy_drafts();
+    lookup_prompt_rows = (wide_solo || wide_peer) && !o.reproducible;
     lookup_full_series = session().full_series_only();
     policy.emplace(lookup, 0.03, timed, off_card, wide_solo);
     bpolicy.emplace(lookup, 0.03, timed, off_card, wide_solo);
