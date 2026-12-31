@@ -1,7 +1,7 @@
 #pragma once
 namespace basalt::kernels {
 namespace {
-// Each half warp reads either or both 32-byte halves for 16 pairs of outputs.
+// A half warp owns 64 outputs. Each input byte selects a 32-byte line of paired nibbles.
 // Skip loads of inactive groups, keeping the original lane and reduction
 // order. The zero input still contributes a zero integer product.
 __device__ __forceinline__ int sector_load(const unsigned short* p, int active) {
@@ -14,95 +14,99 @@ __device__ __forceinline__ float sector_scale(uint8_t e) {
     // The resident path has already checked the [48,170] E8M0 range.
     return __uint_as_float((static_cast<unsigned>(e) - 1u) << 23);
 }
-template <int N, bool Paired>
-__device__ __forceinline__ void sector_dot(const unsigned char* __restrict__ tile, const block_q8_1* __restrict__ hq,
-                                           const int* __restrict__ dst, float* __restrict__ out,
-                                           float* __restrict__ partial) {
-    const int t = threadIdx.x, j = t >> 4, r = t & 15;
-    const int start = j >> 1, iq = 2 * (j & 1);
-    const auto* base = tile + (start & 1) * 69632 + (start >> 1) * 64 + r + 32 * (blockIdx.x & 1);
-    // The two adjacent halfwords feed the same eight-row tensor lane.
-    const auto* blocks = tile + (start & 1) * 69632 + 4096 + (start >> 1) * 1024 + iq * 64 + 32 * (blockIdx.x & 1);
-    const auto* head = reinterpret_cast<const unsigned short*>(blocks) + 2 * (r & 7) + (r >> 3);
-    float s[N][2] = {};
-#pragma unroll 4
+template <int N, int B, int Unroll, bool Compact = false>
+__device__ __forceinline__ void active_dot(const uint8_t* plane, const block_q8_1* x, const int* dst, float* out, float* partial,
+                                           float* column = nullptr) {
+    const int t = threadIdx.x, j = t >> 4, r = t & 15, start = j >> 1, iq = 2 * (j & 1);
+    const int tile = blockIdx.x / B, band = blockIdx.x % B;
+    const auto* powers = plane + tile * 128 * 64 * B + band * 64 + r;
+    const auto* first = reinterpret_cast<const unsigned short*>(plane + 98304) + tile * 128 * 32 * B * 16 + band * 16 + r;
+    float sum[N][4] = {};
+#pragma unroll Unroll
     for (int i = 0; i < 8; i++) {
-        const int b = i * 16 + start;
-        const float w0 = sector_scale(base[512 * i]), w1 = sector_scale(base[512 * i + 16]);
-        int v[N][2] = {};
+        const int b = 16 * i + start;
+        int accum[N][4] = {};
 #pragma unroll
         for (int g = 0; g < 4; g++) {
-            int l = (g & 1) + (g & 2) * 2;
-            int a[N], any = 0;
+            const int z = iq + (g & 1) + (g & 2) * 2;
+            int a[N], mask = 0;
 #pragma unroll
             for (int n = 0; n < N; n++) {
-                a[n] = reinterpret_cast<const int*>(hq[n * 128 + b].qs)[iq + l];
-                any |= a[n];
+                a[n] = reinterpret_cast<const int*>(x[n * 128 + b].qs)[z];
+                mask |= a[n];
             }
-            const auto* wp = head + 4096 * i + 32 * l;
-            int2 q;
-            if constexpr (Paired) {
-                q = mx4_join(sector_load(wp, any & 65535), sector_load(wp + 256, unsigned(any) >> 16));
-            } else {
-                unsigned word =
-                    unsigned(sector_load(wp, any & 65535)) | (unsigned(sector_load(wp + 256, unsigned(any) >> 16)) << 16);
-                q = get_int_from_table_16(word, kvalues_mxfp4);
-            }
+            const auto* p = first + ((b * 32 + 4 * z) * 16 * B);
+            const unsigned h0 = sector_load(p, mask & 255), h1 = sector_load(p + 16 * B, mask & 65280);
+            const unsigned h2 = sector_load(p + 32 * B, mask & 16711680), h3 = sector_load(p + 48 * B, unsigned(mask) >> 24);
+            const unsigned lo = h0 | (h1 << 16), hi = h2 | (h3 << 16);
 #pragma unroll
-            for (int n = 0; n < N; n++) {
-                v[n][0] = ggml_cuda_dp4a(q.x, a[n], v[n][0]);
-                v[n][1] = ggml_cuda_dp4a(q.y, a[n], v[n][1]);
+            for (int m = 0; m < 2; m++) {
+                const unsigned raw = __byte_perm(lo, hi, m ? 0x7531 : 0x6420);
+                const int2 q = get_int_from_table_16(raw, kvalues_mxfp4);
+#pragma unroll
+                for (int n = 0; n < N; n++) {
+                    accum[n][2 * m] = ggml_cuda_dp4a(q.x, a[n], accum[n][2 * m]);
+                    accum[n][2 * m + 1] = ggml_cuda_dp4a(q.y, a[n], accum[n][2 * m + 1]);
+                }
             }
         }
 #pragma unroll
-        for (int n = 0; n < N; n++) {
-            const float d = __low2float(hq[n * 128 + b].ds);
-            s[n][0] += (d * w0) * v[n][0];
-            s[n][1] += (d * w1) * v[n][1];
+        for (int o = 0; o < 4; o++) {
+            const float scale = sector_scale(powers[b * 64 * B + 16 * o]);
+#pragma unroll
+            for (int n = 0; n < N; n++) sum[n][o] += (__low2float(x[n * 128 + b].ds) * scale) * accum[n][o];
         }
     }
 #pragma unroll
     for (int n = 0; n < N; n++) {
-        partial[n * 1024 + (r << 5) + (j ^ (r << 1))] = s[n][0];
-        partial[n * 1024 + 512 + (r << 5) + (j ^ (r << 1))] = s[n][1];
+#pragma unroll
+        for (int o = 0; o < 4; o++) partial[n * 2048 + o * 512 + (r << 5) + (j ^ (r << 1))] = sum[n][o];
     }
     __syncthreads();
-    const int warp = t >> 5, lane = t & 31;
+    const int w = t >> 5, lane = t & 31;
 #pragma unroll
     for (int n = 0; n < N; n++) {
 #pragma unroll
-        for (int a = 0; a < 2; a++) {
-            float v = warp_sum(partial[n * 1024 + a * 512 + (warp << 5) + (lane ^ (warp << 1))]);
-            if (!lane) out[dst[n] * 768 + blockIdx.x * 32 + warp + 16 * a] = v;
+        for (int o = 0; o < 4; o++) {
+            const float v = warp_sum(partial[n * 2048 + o * 512 + (w << 5) + (lane ^ (w << 1))]);
+            if (!lane) {
+                if constexpr (Compact)
+                    column[n * 64 + w + o * 16] = v;
+                else
+                    out[dst[n] * 768 + blockIdx.x * 64 + w + o * 16] = v;
+            }
         }
     }
+    if constexpr (Compact) {
+        // Reuse the now-dead input staging area after the barrier at the end of dot accumulation.
+        __syncthreads();
+        if (w < 2 * N) out[dst[w >> 1] * 768 + blockIdx.x * 64 + 32 * (w & 1) + lane] = column[w * 32 + lane];
+    }
 }
-template <bool Paired>
-__global__ void __launch_bounds__(512, 2)
-    sector_down(const unsigned long long* __restrict__ grp_ptr, const int* __restrict__ start, const int* __restrict__ ng,
-                const int* __restrict__ ent, const block_q8_1* __restrict__ hq, NativeExpertLayout L,
-                float* __restrict__ out) {
-    __shared__ float partial[3 * 1024];
-    // All 32 outputs share each quantized input strip.
-    __shared__ alignas(16) uint8_t staged[3 * 4608];
+// Same grouped loop as the stock kernel. B controls adjacent output bands per coordinate.
+template <int B, int U, int MinBlocks, bool Solo, bool Compact = false>
+__global__ void __launch_bounds__(512, MinBlocks) coord_down(const unsigned long long* groups, const int* start, const int* ng,
+                                                             const int* ent, const block_q8_1* hq, NativeExpertLayout l, float* out) {
+    __shared__ float partial[2048 * (Solo ? 1 : 3)];
+    __shared__ alignas(16) uint8_t staged[4608 * (Solo ? 1 : 3)];
     const auto* xs = reinterpret_cast<const block_q8_1*>(staged);
     pdl_wait();
     for (int g = blockIdx.y; g < *ng; g += gridDim.y) {
-        const auto* tile = reinterpret_cast<const uint8_t*>(grp_ptr[g]) + L.down_off + (blockIdx.x >> 1) * 139264;
-        int end = start[g + 1];
-        for (int e = start[g]; e < end; e += 3) {
+        const auto* base = reinterpret_cast<const uint8_t*>(groups[g]) + l.down_off;
+        const int end = start[g + 1];
+        for (int e = start[g]; e < end; e += (Solo ? 1 : 3)) {
             if (e != start[g] || g != (int)blockIdx.y) __syncthreads();
-            for (int r = threadIdx.x; r < min(end - e, 3) * 288; r += 512)
-                mxfp4_cp_async_ca_16(staged + r * 16, reinterpret_cast<const uint8_t*>(hq + 128 * e) + r * 16);
+            const int n = Solo ? 1 : min(3, end - e);
+            for (int r = threadIdx.x; r < n * 288; r += 512)
+                mxfp4_cp_async_ca_16(staged + 16 * r, reinterpret_cast<const uint8_t*>(hq + 128 * e) + 16 * r);
             mxfp4_cp_async_commit();
             mxfp4_cp_async_wait<0>();
             __syncthreads();
-            if (end - e == 1)
-                sector_dot<1, Paired>(tile, xs, ent + e, out, partial);
-            else if (end - e == 2)
-                sector_dot<2, Paired>(tile, xs, ent + e, out, partial);
-            else
-                sector_dot<3, Paired>(tile, xs, ent + e, out, partial);
+            if (n == 1) active_dot<1, B, U, Compact>(base, xs, ent + e, out, partial, reinterpret_cast<float*>(staged));
+            if constexpr (!Solo) {
+                if (n == 2) active_dot<2, B, U, Compact>(base, xs, ent + e, out, partial, reinterpret_cast<float*>(staged));
+                if (n == 3) active_dot<3, B, U, Compact>(base, xs, ent + e, out, partial, reinterpret_cast<float*>(staged));
+            }
         }
     }
 }

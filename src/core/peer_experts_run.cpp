@@ -706,10 +706,17 @@ bool PeerExperts::launch_layout(int64_t layer, const kernels::NativeExpertLayout
         tile_experts(L, (int) n_expert_, dm, rows, d_q8_, d_scratch_, d_out_, s);
         if (!add_adapters(L, true, d_meta_, n_tok * k, ids, k, rows, err)) return false;
     } else {
+        // A sector block gathers its 64 outputs before writing. With a mapped destination
+        // use the plan's original row indices and leave the compact buffer for adapter calls.
+        const bool mapped = direct && L.down_sectors && !adapters_.tokens;
         const bool dep_prev = basalt::kernels::native_grouped_set_dependents(false);
-        basalt::kernels::native_expert_grouped(L, dm.ptr, dm.start, dm.count, dm.dst, dm.tok, groups, rows, d_q8_,
-                                               d_scratch_, d_out_, s);
+        basalt::kernels::native_expert_grouped(L, dm.ptr, dm.start, dm.count, mapped ? dm.out_row : dm.dst, dm.tok,
+                                               groups, rows, d_q8_, d_scratch_, mapped ? out : d_out_, s);
         basalt::kernels::native_grouped_set_dependents(dep_prev);
+        if (mapped) {
+            launched_direct_ = true;
+            return true;
+        }
         if (!add_adapters(L, false, d_meta_, n_tok * k, ids, k, rows, err)) return false;
     }
     if (direct) {   // the rows straight into the host `out` (zero-copy, coalesced float4 writes)
