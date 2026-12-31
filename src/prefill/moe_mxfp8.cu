@@ -332,25 +332,12 @@ __device__ __forceinline__ void load_stage(int stage, int kt, uint8_t* smem, con
     if constexpr (Sectors) {
         static_assert(W4 && !SWIGLU && !GATHER && !CM);
         static_assert(kThreads == 256 && kBR == 128 && kBK == 128 && kB4Stage >= 8704);
-        // Two 64-row tiles, four blocks each. Split the 64-byte source
-        // lines into 32-row warp tiles. Lay out the two halves of each
-        // quartet 128 bytes apart, keeping one word per bank and lane.
+        // Each coordinate covers a full 128-output tile in 64 bytes.
 #pragma unroll
-        for (int i = threadIdx.x; i < 512; i += 256) {
-            const int tile = i >> 8, ks = (i >> 6) & 3;
-            const uint8_t* src = w_src + (2 * rb + tile) * 139264 + (ks & 1) * 69632;
-            const int b = 2 * kt + (ks >> 1);
-            const int offset = tile * 4096 + (i & 2) * 1024 + 512 * ks
-                             + (i & 32) * 4 + (i & 16) * 16 + (i & 12) * 8 + (i & 1) * 16;
-            // Consecutive 16-byte stores alternate between two 32-row tiles.
-            // Swap 64-byte halves for the second tile to cover all 32 banks.
-            cp_async16(bs + (offset ^ ((i & 2) * 32)), src + 4096 + 1024 * b + 16 * (i & 63));
-        }
-        if (threadIdx.x < 32) {
-            const int i = threadIdx.x, tile = i >> 3, ks = (i >> 1) & 3;
-            const uint8_t* src = w_src + (2 * rb + (tile >> 1)) * 139264 + (ks & 1) * 69632;
-            cp_async16(bs + 8192 + 16 * i, src + 64 * (2 * kt + (ks >> 1)) + 32 * (tile & 1) + 16 * (i & 1));
-        }
+        for (int i = threadIdx.x; i < 512; i += 256)
+            cp_async16(bs + 16 * i, w_src + 98304 + rb * 262144 + kt * 8192 + 16 * i);
+        if (threadIdx.x < 32)
+            cp_async16(bs + 8192 + 16 * threadIdx.x, w_src + rb * 16384 + kt * 512 + 16 * threadIdx.x);
         return;
     }
     // A 68- or 132-byte slice starts 0, 4, 8 or 12 bytes into a 16-byte segment.
@@ -484,9 +471,8 @@ __global__ __launch_bounds__(kThreads, W4 ? 2 : 1) void gemm_kernel(const GemmAr
                     const int pad = (CM || Sectors) ? 0 : (int) ((b_base_mod16[r] + kt * (W4 ? kB4Row : kBlockBytes)) & 15u);
                     [[maybe_unused]] const uint8_t* p = bs + sr * (W4 ? kB4RowStride : kBRowStride) + pad;
                     if constexpr (Sectors) {
-                        const uint8_t* scales = bs + 8192 + warp_n * 128 + (sr & 31);
-                        bp[r] = bs + warp_n * 2048 + 32 * (tig ^ ((warp_n & 1) * 2)) + 4 * group;
-                        const unsigned v = scales[32 * tig];
+                        bp[r] = bs + 256 * tig + 32 * (sr >> 6) + 2 * (sr & 15) + ((sr >> 5) & 1);
+                        const unsigned v = bs[8192 + 128 * tig + sr];
                         sfb[r] = v == 255u ? 0u : v;
                         sfb_mask[r] = v == 255u ? 0u : 0x3C3C3C3Cu;
                     } else if constexpr (CM) {   // swizzled [4 KS][128 rows][16 B] codes + Sectors-layout scales at bs + 8192
@@ -519,10 +505,11 @@ __global__ __launch_bounds__(kThreads, W4 ? 2 : 1) void gemm_kernel(const GemmAr
                     for (int r = 0; r < 4; ++r) {
                         unsigned b0, b1;
                         if constexpr (Sectors) {
-                            const uint32_t* w = reinterpret_cast<const uint32_t*>(bp[r] + 512 * KS);
-                            const int perm = r & 1 ? 0x7632 : 0x5410;
-                            const uint32_t x = __byte_perm(w[0], w[32], perm);
-                            const uint32_t y = __byte_perm(w[64], w[96], perm);
+                            const uint8_t* w = bp[r] + 2048 * KS;
+                            const auto collect = [](const uint8_t* p) {
+                                return unsigned(p[0]) | (unsigned(p[64]) << 8) | (unsigned(p[128]) << 16) | (unsigned(p[192]) << 24);
+                            };
+                            const uint32_t x = collect(w), y = collect(w + 1024);
                             const unsigned shift = r < 2 ? 0 : 4;
                             const unsigned mask = __shfl_sync(0xffffffffu, sfb_mask[r], (int) ((threadIdx.x & 28u) | (unsigned) KS));
                             b0 = ((x >> shift) << 2) & mask;

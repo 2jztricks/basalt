@@ -26,6 +26,7 @@
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/prefill/mx8_dense.hpp"
 #include "basalt/log.hpp"
+#include "models/mistral5/peer_projection.hpp"
 #include "basalt/model/batch_rows.hpp"
 #include "basalt/model/flag_defaults.hpp"
 #include "basalt/models/context_room.hpp"
@@ -73,6 +74,11 @@ bool vmm_lazy_ok(const model::LoadRequest& req) {
 }  // namespace
 
 int verify_window_rows(const model::LoadRequest& req, int drafts) {
+    // Keep the segmented batch at kRows. Its only active decoder may use the independent solo work area.
+    if (req.sessions == 2 && drafts == kMaxDrafts && req.gpus.mode == program::GpuMode::Peer &&
+        req.gpus.cards.size() == 2 && req.peer_reserve_mib >= 1280 && req.adapters.empty() &&
+        !req.reproducible && !req.kv_host_vmm && !req.diag_tier_frozen)
+        return kSoloRows;
     // A single slot drafting kMaxDrafts verifies kSoloRows rows on one card, on a tensor pair and beside a peer alike.
     if (req.sessions <= 1 && drafts == kMaxDrafts &&
         (req.gpus.mode == program::GpuMode::One || req.gpus.mode == program::GpuMode::Tensor ||
@@ -706,6 +712,15 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
     s.shared_ram_ok = true;  // pool replicas may share one canonical RAM expert region (ExpertTier gates it)
     if (layers == (int) std::size(kLayerSlotWeights) || layers == (int) std::size(kLayerSlotWeights) - 1)   // the drafter's block last
         s.layer_weights.assign(std::begin(kLayerSlotWeights), std::begin(kLayerSlotWeights) + layers);
+    // With one helper, concentrate the primary's extra copies where a cold CPU job holds up a short window.
+    // These are relative weights. The tier applies its normal byte budget and per-layer caps.
+    const bool paired = req.gpus.mode == program::GpuMode::Peer && req.gpus.cards.size() == 2;
+    if (paired && layers == 29 && g.n_expert == 512 && g.n_used == 10 && slots_ == 2 && !req.reproducible &&
+        !req.diag_tier_frozen && req.expert_cache <= 0 && !req.resident_budget) {
+        s.victim_half_life = 64;
+        s.layer_weights = {276, 276, 276, 216, 257, 152, 96, 73, 128, 20, 30, 39, 73, 22, 104,
+                            30, 87, 20, 114, 102, 70, 20, 20, 36, 20, 20, 58, 107, 187};
+    }
     if (g.mtp_layers > 0 && layers == g.n_moe) {   // no drafter: the profile still ranks the drafter's layer too, which the tier drops
         s.profile_layers = g.n_moe + 1;
         s.profile_layer_lo = 0;
@@ -717,8 +732,11 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
         reads.planned_ram_bytes += kv_host;
     }
     s.sparse_down = true;
-    // The final layer is the drafter. Its weights keep the pack layout.
-    if (slots_ == 1 && mtp_ && req.gpus.cards.size() <= 1 && g.n_moe == 28 && layers == g.n_moe + 1 &&
+    // The final layer is the drafter. Its weights keep the pack layout. A lone second card runs the same kernels.
+    // One card with several slots keeps the CPU's column-major product, which rounds its hidden rows differently.
+    const bool sector_cards = (req.gpus.cards.size() <= 1 && slots_ == 1) ||
+                              (req.gpus.mode == program::GpuMode::Peer && req.gpus.cards.size() == 2);
+    if (mtp_ && sector_cards && g.n_moe == 28 && layers == g.n_moe + 1 &&
         g.n_expert == 512 && g.n_used == 10 && (req.expert_cache <= 0 || req.diag_tier_frozen))
         s.mxfp4_sector_layers = g.n_moe;
     if (req.gpus.cards.size() <= 1 && req.expert_cache <= 0 && !req.diag_tier_frozen &&
@@ -747,7 +765,10 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
 }
 
 bool Mistral5Model::pack_paired_downs(int rank, std::string& err) {
-    if (slots_ > 1) return true;   // batch windows can exceed 32 rows; keep paired layout for solo windows
+    // Two small windows also fit the paired projection. A larger batch must keep the original layout.
+    if (slots_ > 1 && (slots_ != 2 || window_rows() > 32 || tp2_ || flags_.reproducible ||
+                       flags_.gpus.mode != program::GpuMode::Peer || flags_.gpus.cards.size()!=2 ||
+                       flags_.peer_reserve_mib < 1280)) return true;
     namespace mx = basalt::prefill::mxfp8;
     auto fits = [](const Mx8& m) {
         if (!m.w || m.rows != 3072 || (m.K != 2048 && m.K != 4096 && m.K != 6144 && m.K != 12288)) return false;
@@ -797,6 +818,18 @@ model::Result Mistral5Model::attach(const model::LoadRequest& req, std::vector<s
     if (!tier_->attach(err) || !(experts_ = TierExperts::make(*this, *tier_, tier_rows_, decode_copies, err)))
         return {model::Status::Error, "mistral5: " + err};
     if (!pack_paired_downs(0, err)) return {model::Status::Error, "mistral5: " + err};
+    if (req.gpus.mode == program::GpuMode::Peer && req.gpus.cards.size() == 2 && !req.reproducible &&
+        req.peer_reserve_mib >= 1280 && slots_ == 2) {
+        try {
+            auto split = std::make_shared<asym::Stripe>();
+            if (split->prepare(*this)) {
+                stripe = std::move(split);
+                basalt::log::info("basalt mistral5", "peer projections active for one to four decode rows");
+            }
+        } catch (const std::exception& e) {
+            return {model::Status::Error, std::string("mistral5: peer projections: ") + e.what()};
+        }
+    }
     prompt_peer_windows_ = !tier_->peers().empty() && !req.reproducible && !req.diag_tier_frozen &&
                            prompt_peer_resident(tier_->gpu_slots(), (int64_t) pack_.geo.n_expert * pack_.geo.n_moe,
                                                 tier_->peer_homes(), pack_.geo.n_expert);

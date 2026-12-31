@@ -265,8 +265,8 @@ bool resident_down() {
     std::mt19937 rng(351);
     std::vector<uint8_t> w(n * sectors::kPlane);
     for (auto& byte : w) byte = (uint8_t) rng();
-    for (size_t off = 0; off < w.size(); off += sectors::kParity) {
-        for (int i = 0; i < 4096; ++i) w[off + i] = (uint8_t) (118 + rng() % 5);
+    for (size_t off = 0; off < w.size(); off += sectors::kPlane) {
+        for (size_t i = 0; i < sectors::kScales; ++i) w[off + i] = (uint8_t) (118 + rng() % 5);
         for (int i = 0; i < 4; ++i) w[off + i * 65] = 255;   // reserved scale
     }
     std::vector<float> x(rows * C);
@@ -841,8 +841,8 @@ int main(int argc, char** argv) {
             reinterpret_cast<block_mxfp4*>(w4_rm.data())[i].e = 255;
         const std::vector<uint8_t> w4_cm = to_colmajor(w4_rm.data(), R, C);
         std::vector<uint8_t> w4_sec(sectors::kPlane, 0x77);
-        for (size_t off = 0; off < w4_sec.size(); off += sectors::kParity)
-            std::memset(w4_sec.data() + off, 0xff, 4096);
+        for (size_t off = 0; off < w4_sec.size(); off += sectors::kPlane)
+            std::memset(w4_sec.data() + off, 0xff, sectors::kScales);
         std::vector<uint8_t> w8((size_t) R * (C / 128) * sizeof(block_mxfp8), 0x7e);
         for (size_t i = 0; i < (size_t) R * (C / 128); ++i)
             std::memset(reinterpret_cast<block_mxfp8*>(w8.data())[i].d, 0xff, 4);
