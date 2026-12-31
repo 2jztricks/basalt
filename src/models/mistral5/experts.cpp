@@ -464,6 +464,7 @@ std::unique_ptr<TierExperts> TierExperts::make(const Mistral5Model& m, core::Exp
     Impl& p = *out->impl_;
     p.tier = &tier;
     p.burst_admission = tier.peers().size() == 1 && !tier.frozen() && m.slots() == 2 &&
+                        !m.flags().reproducible && m.flags().expert_cache <= 0 && !m.flags().resident_budget &&
                         g.n_moe == 28 && g.n_used == 10 && g.n_expert == 512;
     p.n_layers = n_layers;
     p.n_expert = g.n_expert;
