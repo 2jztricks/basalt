@@ -116,11 +116,6 @@ struct TierExperts::Impl {
         if (acts) platform::free_aligned(acts);
     }
 
-    bool share_q8(int layer, int rows) const {
-        return layer >= 0 && layer < learn_layers && rows <= kRows && width == 768 && k == 10 &&
-               !tier->peers().empty() && tier->fmt(layer).down_sectors;
-    }
-
     kernels::NativeExpertLayout layout_of(int layer) const {
         kernels::NativeExpertLayout L = layout;
         L.down_sectors = tier->fmt(layer).down_sectors;
@@ -170,8 +165,7 @@ struct TierExperts::Impl {
             }
             if (!any) continue;
             std::string err;
-            const void* q8 = !peer_only && share_q8(layer, rows) ? x_m + rows * width : nullptr;
-            if (!ps[c]->launch_layout(layer, layout_of(layer), x_m, ids_m, rows, k, kind.data(), err, out_m, rows <= kRows, q8)) {
+            if (!ps[c]->launch_layout(layer, layout_of(layer), x_m, ids_m, rows, k, kind.data(), err, out_m, rows <= kRows)) {
                 fail("the second card: " + err);
                 return;
             }
@@ -504,7 +498,7 @@ std::unique_ptr<TierExperts> TierExperts::make(const Mistral5Model& m, core::Exp
         cudaHostAlloc((void**) &p.h_log, p.log_bytes(rows_cap), cudaHostAllocDefault) != cudaSuccess ||
         cudaHostAlloc((void**) &p.bell, sizeof(MoeBell), cudaHostAllocMapped) != cudaSuccess ||
         cudaHostGetDevicePointer((void**) &p.bell_dev, p.bell, 0) != cudaSuccess ||
-        cudaHostAlloc((void**) &p.x_m, (size_t) rows_cap * (p.width * sizeof(float) + 24 * 36), mapped) != cudaSuccess ||
+        cudaHostAlloc((void**) &p.x_m, (size_t) rows_cap * p.width * sizeof(float), mapped) != cudaSuccess ||
         cudaHostGetDevicePointer((void**) &p.x_dev, p.x_m, 0) != cudaSuccess ||
         cudaHostAlloc((void**) &p.ids_m, (size_t) p.pairs * sizeof(int32_t), mapped) != cudaSuccess ||
         cudaHostGetDevicePointer((void**) &p.ids_dev, p.ids_m, 0) != cudaSuccess || !(p.out_m = rows) ||
@@ -656,7 +650,7 @@ void TierExperts::ring(int l, int rows, const float* x, cudaStream_t stream) {
     Impl& p = *impl_;
     if (l < p.learn_layers && p.residency.all_on_card && p.tier->peers().empty()) return;
     moe_ring(choices(l, rows), rows, p.k, tab(l), x, p.width, l, p.x_dev, p.ids_dev, p.bell_dev, p.seq, stream, false,
-             p.direct_on && l < p.pd->layers() ? p.pd->link(l).has : nullptr, p.share_q8(l, rows));
+             p.direct_on && l < p.pd->layers() ? p.pd->link(l).has : nullptr);
 }
 
 bool TierExperts::peer() const { return impl_->tier->peer() != nullptr; }

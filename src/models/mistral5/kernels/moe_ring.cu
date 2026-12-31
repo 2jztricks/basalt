@@ -189,7 +189,7 @@ __global__ void __launch_bounds__(kRingThreads) moe_ring_kernel(const int32_t* _
                                                                 const unsigned long long* __restrict__ tab,
                                                                 const float* __restrict__ x, int width, int layer, float* x_m,
                                                                 int32_t* ids_m, MoeBell* bell, uint32_t* seq, uint32_t mode,
-                                                                const uint8_t* __restrict__ has, bool share_q8) {
+                                                                const uint8_t* __restrict__ has) {
     namespace bk = basalt::kernels;
     __shared__ uint32_t off_rows[kBatchCap / 32], stopped;
     const int n = rows * k;
@@ -222,12 +222,6 @@ __global__ void __launch_bounds__(kRingThreads) moe_ring_kernel(const int32_t* _
         if (!(off_rows[r / 32] >> (r % 32) & 1)) continue;
         const float* src = x + (size_t) r * width;
         float* dst = x_m + (size_t) r * width;
-        if (share_q8) {
-            static_assert(sizeof(Q81) == 36 && kRingThreads % 32 == 0);
-            auto* codes = reinterpret_cast<Q81*>(x_m + rows * width);
-            for (int i = threadIdx.x; i < width; i += kRingThreads)
-                quantize_latent(x, codes, r * width + i);
-        }
         if (width == 3 * kRingThreads) {
             const int t = threadIdx.x;
             const float a = src[t], b = src[t + kRingThreads], c = src[t + 2 * kRingThreads];
@@ -302,13 +296,12 @@ void moe_plan_q8(const int32_t* ids, int rows, const unsigned long long* tab, co
 }
 
 void moe_ring(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* x, int width, int layer,
-              float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, void* stream, bool peer_only, const uint8_t* peer_has,
-              bool share_q8) {
+              float* x_m, int32_t* ids_m, MoeBell* bell, uint32_t* seq, void* stream, bool peer_only, const uint8_t* peer_has) {
     if (rows <= 0) return;
     if (rows > kBatchCap || rows * k > 16 * kBatchCap || layer < 0 || layer > 0xff)
         basalt::throw_runtime("mistral5 moe_ring: rows, pairs or layer");
     moe_ring_kernel<<<1, kRingThreads, 0, (cudaStream_t) stream>>>(ids, rows, k, tab, x, width, layer, x_m, ids_m, bell, seq,
-                                                                   peer_only ? 3u : 1u, peer_only ? nullptr : peer_has, share_q8);
+                                                                   peer_only ? 3u : 1u, peer_only ? nullptr : peer_has);
     check("moe_ring");
 }
 
