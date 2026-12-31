@@ -1,0 +1,116 @@
+[
+  {
+    "run": 1,
+    "result": {
+      "model": "breadchonk-v4",
+      "gpu": "RTX 5080 + RTX 5060 Ti",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 \u00b7 51bd13e2f3",
+      "rows": {
+        "conv": {
+          "tps": 246.6,
+          "n": 1170,
+          "acc": 47.569721115537845,
+          "len": 2.0418848167539267,
+          "est": false
+        },
+        "struct": {
+          "tps": 845.6,
+          "n": 6740,
+          "acc": 97.73192628760435,
+          "len": 12.598130841121495,
+          "est": false
+        },
+        "prose": {
+          "tps": 249.2,
+          "n": 905,
+          "acc": 45.076586433260395,
+          "len": 1.8356997971602433,
+          "est": false
+        },
+        "prefill": {
+          "tps": 3177.1,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798724178692
+    }
+  },
+  {
+    "run": 2,
+    "result": {
+      "model": "breadchonk-v4",
+      "gpu": "RTX 5080 + RTX 5060 Ti",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 \u00b7 51bd13e2f3",
+      "rows": {
+        "conv": {
+          "tps": 268,
+          "n": 1200,
+          "acc": 49.959514170040485,
+          "len": 2.058319039451115,
+          "est": false
+        },
+        "struct": {
+          "tps": 859.4,
+          "n": 6740,
+          "acc": 98.60516722142971,
+          "len": 12.986512524084779,
+          "est": false
+        },
+        "prose": {
+          "tps": 234.6,
+          "n": 1098,
+          "acc": 42.35517568850902,
+          "len": 1.6840490797546013,
+          "est": false
+        },
+        "prefill": {
+          "tps": 7411.5,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798724199273
+    }
+  },
+  {
+    "run": 3,
+    "result": {
+      "model": "breadchonk-v4",
+      "gpu": "RTX 5080 + RTX 5060 Ti",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 \u00b7 51bd13e2f3",
+      "rows": {
+        "conv": {
+          "tps": 246.9,
+          "n": 1115,
+          "acc": 45.258620689655174,
+          "len": 1.8898305084745763,
+          "est": false
+        },
+        "struct": {
+          "tps": 813.4,
+          "n": 6831,
+          "acc": 97.36637057815179,
+          "len": 11.716981132075471,
+          "est": false
+        },
+        "prose": {
+          "tps": 240,
+          "n": 802,
+          "acc": 45.09043927648579,
+          "len": 1.770419426048565,
+          "est": false
+        },
+        "prefill": {
+          "tps": 7379.2,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798724219133
+    }
+  }
+]
