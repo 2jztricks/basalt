@@ -85,6 +85,13 @@ public:
             return false;
         primary = m.device();
         helper = m.tier()->peer()->device();
+        // A direct peer may already be polling on the helper. A cooperative
+        // projection needs the whole grid resident, so leave that link alone.
+        int accessible = 0;
+        check(cudaDeviceCanAccessPeer(&accessible, helper, primary), "peer link");
+        if (accessible) return false;
+        check(cudaDeviceCanAccessPeer(&accessible, primary, helper), "reverse peer link");
+        if (accessible) return false;
         std::vector<const uint8_t*> sources;
         int expert = 0, mlps = 0;
         for (const auto& b : m.blocks()) {
