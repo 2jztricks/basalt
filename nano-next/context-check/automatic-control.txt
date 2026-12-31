@@ -1,0 +1,5 @@
+control31 basalt mistral5: peer GPU 1: 4292 experts
+control31 basalt serve: prompt 523 tokens = 0 reused + 523 read in 5004 ms (104.5 tok/s), net read in 5004 ms (104.5 tok/s), 89 generated in 2354 ms (37.8 tok/s), drafts accepted 48 of 95, 1 checkpoints
+control31 basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 1595 ms (1060.3 tok/s), net read in 1595 ms (1060.3 tok/s), 96 generated in 376 ms (255.3 tok/s), drafts accepted 53 of 94, 1 checkpoints
+control31 basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 1645 ms (2496.0 tok/s), net read in 1645 ms (2496.0 tok/s), 94 generated in 378 ms (248.8 tok/s), drafts accepted 52 of 91, 1 checkpoints
+control31 [89, 96, 94] ['6cfcef354f5d3da3cf53210624b3d9329454547d689494fae75f2f48cb30c111', '2b9e72dd27219a435b0f154f2fdcf2128566851ad9a5966027259837dc0ab3f4', 'f27db0f1da4f25c0f4689dd564264a0341e06230f2a90a9232dc795a741ffd82']

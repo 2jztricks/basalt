@@ -1,0 +1,6 @@
+projtest31 basalt mistral5: peer GPU 1: 4292 experts
+projtest31 basalt mistral5: peer projections active for one to four decode rows
+projtest31 basalt serve: prompt 523 tokens = 0 reused + 523 read in 1706 ms (306.5 tok/s), net read in 1706 ms (306.5 tok/s), 89 generated in 500 ms (177.9 tok/s), drafts accepted 48 of 95, 1 checkpoints
+projtest31 basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 1596 ms (1059.4 tok/s), net read in 1596 ms (1059.4 tok/s), 96 generated in 338 ms (284.2 tok/s), drafts accepted 56 of 95, 1 checkpoints
+projtest31 basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 1646 ms (2495.0 tok/s), net read in 1646 ms (2495.0 tok/s), 96 generated in 340 ms (282.0 tok/s), drafts accepted 55 of 83, 1 checkpoints
+projtest31 [89, 96, 96] ['6cfcef354f5d3da3cf53210624b3d9329454547d689494fae75f2f48cb30c111', '4bee40ba40d7e21d50757107e110356332ca7c45ca47fca62fabfd170268ff9b', '8a407654cba563b1d83ae612fd3942027b2bcaf500cd486f5973f54398918c6e']

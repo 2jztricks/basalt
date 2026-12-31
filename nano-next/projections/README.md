@@ -1,5 +1,8 @@
 # Two-card projections alone
 
+[Additional 1M-limit check](../context-check/) compares automatic and frozen placement. Some automatic runs differ from upstream.
+
+
 [A, main](https://github.com/jesdga95/basalt/commit/484581ba80416626fa91bac819d785dc4f96441c) and
 [B, projections](https://github.com/2jztricks/basalt/commit/af10b8d6e94d5f100477a1cef03d1c23d7cdddd7)
 differ only in the Nano projection work. The [last commit](https://github.com/2jztricks/basalt/commit/3498a3597be2acb57f49f04e3c29a749ca31c6cd)

@@ -1,0 +1,6 @@
+control31 basalt mistral5: peer GPU 1: 4292 experts
+control31 basalt mistral5: VRAM expert tier seed: 783 of 783 copy slots filled from the 364 experts a layer held in RAM
+control31 basalt serve: prompt 523 tokens = 0 reused + 523 read in 4940 ms (105.9 tok/s), net read in 4940 ms (105.9 tok/s), 96 generated in 2565 ms (37.4 tok/s), drafts accepted 51 of 79, 1 checkpoints
+control31 basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 1598 ms (1057.9 tok/s), net read in 1598 ms (1058.0 tok/s), 96 generated in 630 ms (152.3 tok/s), drafts accepted 55 of 75, 1 checkpoints
+control31 basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 1613 ms (2546.7 tok/s), net read in 1613 ms (2546.7 tok/s), 96 generated in 675 ms (142.3 tok/s), drafts accepted 48 of 82, 1 checkpoints
+control31 [96, 96, 96] ['a2a5ad6796daf8e2a2ccf0f5f29ee35575462225bd4543f8999b5a06ede8b6c2', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', 'be9e13cc59465bd2d0d4a24c8080f6140bce021b567d0038f23be77679311ea4']

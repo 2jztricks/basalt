@@ -1,5 +1,8 @@
 # BreadChonk v4 on two different GPUs
 
+[Additional 1M-limit check](../context-check/) compares automatic and frozen placement. Some automatic runs differ from upstream.
+
+
 [Engine source at the tested commit](https://github.com/2jztricks/basalt/tree/a4d98d6dd78dac9d45a0a6f54270654eee5785dc) · [Settings](two-card.json) · [Single patch](combined.patch.gz) · [Checksums](../SHA256SUMS)
 
 ## Basalt console

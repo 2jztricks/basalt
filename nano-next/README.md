@@ -1,5 +1,8 @@
 # Mistral 5 Nano on two GPUs
 
+[Additional 1M-limit check](context-check/) compares automatic and frozen placement. Some automatic runs differ from upstream.
+
+
 [Combined build, model, config, cards and patch](combined) · [Projections alone](projections) · [Checksums](SHA256SUMS)
 
 ## Isolated router and CPU measurements

@@ -1,0 +1,9 @@
+pair31 basalt mistral5: peer GPU 1: 4292 experts
+pair31 basalt mistral5: peer projections active for one to four decode rows
+pair31 basalt mistral5: peer read rows=522 layers=28 peer_slots=172 main_uploads=2414 peer_uploads=2401 unchosen=4934 peer_pairs=89539 pairs=146160
+pair31 basalt serve: prompt 523 tokens = 0 reused + 523 read in 636 ms (822.9 tok/s), net read in 636 ms (822.9 tok/s), 96 generated in 377 ms (254.9 tok/s), drafts accepted 58 of 105, 1 checkpoints
+pair31 basalt mistral5: peer read rows=1690 layers=28 peer_slots=172 main_uploads=2728 peer_uploads=2714 unchosen=3922 peer_pairs=287745 pairs=473200
+pair31 basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 672 ms (2516.4 tok/s), net read in 672 ms (2516.4 tok/s), 96 generated in 310 ms (310.0 tok/s), drafts accepted 55 of 96, 1 checkpoints
+pair31 basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=96 main_uploads=3192 peer_uploads=3177 unchosen=2818 reused=0 peer_pairs=519668 pairs=1149680 batches=183 GB0=21 G
+pair31 basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 929 ms (4419.2 tok/s), net read in 929 ms (4419.3 tok/s), 94 generated in 327 ms (287.7 tok/s), drafts accepted 52 of 101, 1 checkpoints
+pair31 [96, 96, 94] ['5a0e80d1ae3b9f05e1afb38916579117511ee63634afa6499bea3bcb6e8e338b', '2b9e72dd27219a435b0f154f2fdcf2128566851ad9a5966027259837dc0ab3f4', 'f27db0f1da4f25c0f4689dd564264a0341e06230f2a90a9232dc795a741ffd82']
