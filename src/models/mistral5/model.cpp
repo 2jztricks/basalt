@@ -101,9 +101,11 @@ Sizing size_start(const Geometry& g, KvFmt kv, bool mtp, int drafts, int64_t con
     // so the same lendable tail applies there; the temporary decode copies gated by
     // automatic_copies stay single-card only. The VMM probe runs last, inside the slot/context
     // guards, so ineligible starts never touch the device.
+    // Each slot keeps its own default context.
     const bool peer_auto = req.gpus.mode == program::GpuMode::Peer && automatic_placement(req);
-    if (context > kDefaultContext && z.slots == 1 && (automatic_copies(req) || (peer_auto && vmm_lazy_ok(req))))
-        z.lendable = vram_row * (uint64_t) (context - kDefaultContext);
+    const int64_t kept = kDefaultContext * z.slots;
+    if (context > kept && ((z.slots == 1 && automatic_copies(req)) || (peer_auto && vmm_lazy_ok(req))))
+        z.lendable = vram_row * (uint64_t) (context - kept);
     const uint64_t state = slot_bytes(g, mtp, z.verify_rows);
     const uint64_t state_slack = kv_host_vmm ? (uint64_t) z.slots * (4ull << 20) : 0;
     const uint64_t all_states = (uint64_t) z.slots * state + state_slack;
@@ -715,8 +717,11 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
         reads.planned_ram_bytes += kv_host;
     }
     s.sparse_down = true;
-    // The final layer is the drafter. Its weights keep the pack layout.
-    if (slots_ == 1 && mtp_ && req.gpus.cards.size() <= 1 && g.n_moe == 28 && layers == g.n_moe + 1 &&
+    // The final layer is the drafter. Its weights keep the pack layout. A lone second card runs the same kernels.
+    // One card with several slots keeps the CPU's column-major product, which rounds its hidden rows differently.
+    const bool sector_cards = (req.gpus.cards.size() <= 1 && slots_ == 1) ||
+                              (req.gpus.mode == program::GpuMode::Peer && req.gpus.cards.size() == 2);
+    if (mtp_ && sector_cards && g.n_moe == 28 && layers == g.n_moe + 1 &&
         g.n_expert == 512 && g.n_used == 10 && (req.expert_cache <= 0 || req.diag_tier_frozen))
         s.mxfp4_sector_layers = g.n_moe;
     if (req.gpus.cards.size() <= 1 && req.expert_cache <= 0 && !req.diag_tier_frozen &&

@@ -115,6 +115,12 @@ struct TierExperts::Impl {
         if (acts) platform::free_aligned(acts);
     }
 
+    kernels::NativeExpertLayout layout_of(int layer) const {
+        kernels::NativeExpertLayout L = layout;
+        L.down_sectors = tier->fmt(layer).down_sectors;
+        return L;
+    }
+
     void fail(const std::string& why) {
         {
             std::lock_guard<std::mutex> lk(err_mu);
@@ -158,7 +164,7 @@ struct TierExperts::Impl {
             }
             if (!any) continue;
             std::string err;
-            if (!ps[c]->launch_layout(layer, layout, x_m, ids_m, rows, k, kind.data(), err, out_m, rows <= kRows)) {
+            if (!ps[c]->launch_layout(layer, layout_of(layer), x_m, ids_m, rows, k, kind.data(), err, out_m, rows <= kRows)) {
                 fail("the second card: " + err);
                 return;
             }
@@ -497,6 +503,9 @@ std::unique_ptr<TierExperts> TierExperts::make(const Mistral5Model& m, core::Exp
     std::memset(p.h_tab, 0, 2 * tab_n * sizeof(unsigned long long));
     *p.bell = MoeBell{};
     tier.settle();
+    if (tier.fmt(0).down_sectors)
+        for (const auto& card : tier.peers())
+            if (!card->preload_layout(p.layout_of(0), err)) return nullptr;
     if (!tier.peers().empty()) {
         std::string why;
         p.pd = PeerDirect::make(tier, g, m.batch_rows(), why);
@@ -637,14 +646,17 @@ void TierExperts::merge_peer(int l, int rows, const int32_t* ids, float* out, cu
     moe_merge(ids, rows, p.k, p.d_tab + p.tab_n() + (size_t) l * p.n_expert, p.out_dev, out, p.width, p.bell_dev, p.seq, stream);
 }
 
-void TierExperts::merge(int l, int rows, float* out, cudaStream_t stream, const void* warm,
-                        size_t warm_bytes) {
+bool TierExperts::merge(int l, int rows, float* out, cudaStream_t stream, const void* warm,
+                        size_t warm_bytes, const float* weights, const float* norm, float eps, float* latent) {
     Impl& p = *impl_;
-    if (l >= p.learn_layers || !p.residency.all_on_card || !p.tier->peers().empty())
+    const bool fused = !p.direct_on && !p.tier->peers().empty() && p.k == 10 && p.width == 768 && rows <= 4;
+    if (fused)
+        latent_merge_mapped(out, p.out_dev, choices(l, rows), tab(l), p.bell_dev, p.seq, weights, rows, norm, eps, latent, stream);
+    else if (l >= p.learn_layers || !p.residency.all_on_card || !p.tier->peers().empty())
         moe_merge(choices(l, rows), rows, p.k, tab(l), p.out_dev, out, p.width, p.bell_dev, p.seq, stream, warm, warm_bytes,
                   p.direct_on && l < p.pd->layers() ? p.pd->link(l) : PeerLink{});
-    if (l >= p.learn_layers) return;   // draft experts do not participate in promotions
-    if ((l + 1) % p.layers_per_event && l + 1 < p.learn_layers) return;
+    if (l >= p.learn_layers) return fused;   // draft experts do not participate in promotions
+    if ((l + 1) % p.layers_per_event && l + 1 < p.learn_layers) return fused;
     cudaStreamCaptureStatus cs = cudaStreamCaptureStatusNone;
     cudaStreamIsCapturing(stream, &cs);   // a captured window records the event as its own node
     const cudaEvent_t done = p.done_ev[(size_t) (l / p.layers_per_event)];
@@ -652,6 +664,7 @@ void TierExperts::merge(int l, int rows, float* out, cudaStream_t stream, const 
                                                        cs == cudaStreamCaptureStatusActive ? cudaEventRecordExternal : cudaEventRecordDefault);
         ce != cudaSuccess)
         p.fail(std::string("merge event: ") + cudaGetErrorString(ce));
+    return fused;
 }
 
 void TierExperts::abort_window(const std::string& err, cudaStream_t stream) {
