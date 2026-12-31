@@ -1,0 +1,2 @@
+solo: 320 tokens; 8 batch runs
+GREEDY IDENTICAL

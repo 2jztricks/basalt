@@ -1,0 +1,202 @@
+mistral5_residency_test
+PASS
+mistral5_residency_test OK
+mxfp4_cpu_rows_test
+  AVX2-base gu   n= 256 rows= 33: max_abs=1.205e-03 max_rel=4.597e-05 ok
+  AVX2-base down n= 256 rows= 33: max_abs=3.006e-05 max_rel=3.011e-05 ok
+  AVX2-base gu   n= 256 rows= 33 edge: max_abs=1.838e-02 max_rel=2.767e-07 ok
+  AVX2-base down n= 256 rows= 33 edge: max_abs=9.766e-04 max_rel=2.840e-06 ok
+  AVX2-base gu   n= 256 rows= 33 limited: max_abs=6.174e-05 max_rel=4.597e-05 ok
+  AVX2-base gu   n= 256 rows= 33 softcap: max_abs=5.127e-05 max_rel=4.545e-05 ok
+  AVX2-base gu   n= 256 rows= 33 gelu: max_abs=1.205e-03 max_rel=4.632e-05 ok
+  AVX2-base gu   n=2048 rows= 37 softcap: max_abs=1.138e-04 max_rel=9.751e-07 ok
+  AVX2-base down n=2304 rows= 37: max_abs=5.860e-05 max_rel=4.698e-05 ok
+  AVX2-base extremes n=256 rows=9: ok
+  AVX2      gu   n= 256 rows= 33: max_abs=1.205e-03 max_rel=4.597e-05 ok
+  AVX2      down n= 256 rows= 33: max_abs=3.006e-05 max_rel=3.011e-05 ok
+  AVX2      gu   n= 256 rows= 33 edge: max_abs=1.838e-02 max_rel=2.767e-07 ok
+  AVX2      down n= 256 rows= 33 edge: max_abs=9.766e-04 max_rel=2.840e-06 ok
+  AVX2      gu   n= 256 rows= 33 limited: max_abs=6.174e-05 max_rel=4.597e-05 ok
+  AVX2      gu   n= 256 rows= 33 softcap: max_abs=5.127e-05 max_rel=4.545e-05 ok
+  AVX2      gu   n= 256 rows= 33 gelu: max_abs=1.205e-03 max_rel=4.632e-05 ok
+  AVX2      gu   n=2048 rows= 37 softcap: max_abs=1.138e-04 max_rel=9.751e-07 ok
+  AVX2      down n=2304 rows= 37: max_abs=5.860e-05 max_rel=4.698e-05 ok
+  AVX2      extremes n=256 rows=9: ok
+  AVX512    gu   n= 256 rows= 33: max_abs=1.205e-03 max_rel=4.597e-05 ok
+  AVX512    down n= 256 rows= 33: max_abs=3.006e-05 max_rel=3.011e-05 ok
+  AVX512    gu   n= 256 rows= 33 edge: max_abs=1.838e-02 max_rel=2.767e-07 ok
+  AVX512    down n= 256 rows= 33 edge: max_abs=9.766e-04 max_rel=2.840e-06 ok
+  AVX512    gu   n= 256 rows= 33 limited: max_abs=6.174e-05 max_rel=4.597e-05 ok
+  AVX512    gu   n= 256 rows= 33 softcap: max_abs=5.127e-05 max_rel=4.545e-05 ok
+  AVX512    gu   n= 256 rows= 33 gelu: max_abs=1.205e-03 max_rel=4.632e-05 ok
+  AVX512    gu   n=2048 rows= 37 softcap: max_abs=1.138e-04 max_rel=9.751e-07 ok
+  AVX512    down n=2304 rows= 37: max_abs=5.860e-05 max_rel=4.698e-05 ok
+  AVX512    gu   n= 192 rows= 11: max_abs=2.278e-03 max_rel=1.778e-05 ok
+  AVX512    down n= 192 rows= 11: max_abs=1.869e-05 max_rel=3.302e-06 ok
+  AVX512    extremes n=256 rows=9: ok
+  sectors   down n=4096 rows=768: max_abs=5.972e-06 max_rel=1.190e-04 ok
+  dispatch (2048x2048, nt=6): gu_diff=0 dn_diff=0
+  dispatch (5120x2304, nt=6): gu_diff=0 dn_diff=0
+  permute_down_colmajor (64x32): 1088 bytes, round trip byte-exact
+  permute_down_colmajor (192x96): 9792 bytes, round trip byte-exact
+  permute_down_colmajor (1024x2048): 1114112 bytes, round trip byte-exact
+  AVX2      sparse_down (1024x2048, 82% zero): vs f64 abs=1.021e-04 rel=4.038e-04 | dense q8 vs f64 abs=1.182e+00 rel=3.728e+01 | vs dense abs=1.182e+00 rel=3.108e+01 | batch bit_diff=0 ok
+  AVX512    sparse_down (1024x2048, 82% zero): vs f64 abs=1.021e-04 rel=4.038e-04 | dense q8 vs f64 abs=1.182e+00 rel=3.728e+01 | vs dense abs=1.182e+00 rel=3.108e+01 | batch bit_diff=0 ok
+  permute_down_colmajor (768x4096): 1671168 bytes, round trip byte-exact
+  AVX2      sparse_down (768x4096, 82% zero): vs f64 abs=2.036e-04 rel=4.958e-04 | dense q8 vs f64 abs=1.790e+00 rel=4.774e+01 | vs dense abs=1.790e+00 rel=3.833e+02 | batch bit_diff=0 ok
+  AVX512    sparse_down (768x4096, 82% zero): vs f64 abs=2.036e-04 rel=4.958e-04 | dense q8 vs f64 abs=1.790e+00 rel=4.774e+01 | vs dense abs=1.790e+00 rel=3.833e+02 | batch bit_diff=0 ok
+mxfp4_cpu_rows_test: PASS
+mxfp4_cpu_rows_test OK
+native_expert_parity
+bench gateless CPU up T1 78.595 us 21.26 GB/s
+bench gateless CPU up T2 113.858 us 14.68 GB/s
+bench gateless CPU up T3 143.529 us 11.64 GB/s
+gateless mxfp4 cpu: rel 7.65e-03 vs float (1671 of 12288 inner values past the cap); a token alone: bitwise equal
+gateless mxfp4 gpu vs FP64: max abs 5.702e+00, max relative 3.410e+01 (-3.03261 vs -0.0864008)
+gateless mxfp4 gpu: rel 7.65e-03 vs float, 6.49e-08 vs the CPU; a token alone: bitwise equal
+gateless mxfp4 gpu: the fused up + squared ReLU kernel vs the two kernels at 1..13 entries: bitwise equal; worst vs the CPU: 6.75e-08 relative, 1.22e-04 absolute
+bench gateless mxfp4 expert 768x4096, one token: 6.0 us (559 GB/s)
+down colmajor 768x4096: max abs vs row-major (largest output) by kind: sparse 4.77e-07 (2.45), zero 0.00e+00, dense 3.05e-05 (191), mixed 3.05e-05 (181)
+down colmajor 768x4096: vs row-major max abs 3.05e-05 (1.95e-07 of the largest output), vs FP64 1.36e-07; codes nonzero 36.5%; q8_1 rows equal; all-zero rows exactly 0; reruns bitwise equal; chained = plain bitwise; alone bitwise equal; graph bitwise equal
+down colmajor 768x4096 alone on crafted rows (one column at 0, 31, 4095; none; random 18%): max abs 2.38e-07 vs row-major, 2.38e-07 vs FP64; one column and none exact
+warm DOWN 2 rows, 3 experts, 4 entries, row-major: 5.511 us/call, 909.7 logical GB/s
+warm DOWN 2 rows, 3 experts, 4 entries, sectors: 7.488 us/call, 669.5 logical GB/s
+warm DOWN 3 rows, 3 experts, 6 entries, row-major: 6.696 us/call, 748.7 logical GB/s
+warm DOWN 3 rows, 3 experts, 6 entries, sectors: 9.024 us/call, 555.6 logical GB/s
+down sectors vs row-major max abs 0, relative 0, vs FP64 max abs 1.621e-05, relative (nonzero) 2.967e-03, relative to row peak 1.226e-07
+down sectors 768x4096: bitwise equal to row-major at 1, 2, 3, 4, 8, 16 and 32 rows, rollback exact
+down colmajor 192x4096: max abs vs row-major (largest output) by kind: sparse 3.58e-07 (2.91), zero 0.00e+00, dense 3.05e-05 (156), mixed 2.29e-05 (154)
+down colmajor 192x4096: vs row-major max abs 3.05e-05 (1.96e-07 of the largest output), vs FP64 1.39e-07; codes nonzero 36.9%; q8_1 rows equal; all-zero rows exactly 0; reruns bitwise equal; chained = plain bitwise; alone bitwise equal; graph bitwise equal
+down colmajor 192x4096 alone on crafted rows (one column at 0, 31, 4095; none; random 18%): max abs 1.79e-07 vs row-major, 1.49e-07 vs FP64; one column and none exact
+native_expert_parity: 0 failures
+native_expert_parity OK
+moe_mxfp8_test
+moe_mxfp8 parity: max_h_rel=4.847e-04 (fp16), max_down_rel=6.998e-06 (fp32), non_finite=0
+moe_mxfp8 MXFP4 weights: max_rel=1.309e-07, a pair alone the same bits
+moe_mxfp8 MXFP4 weights, squared-ReLU planes: 4 of 199168 codes a step off, 0 further, 0 scales differ
+moe_mxfp8 MXFP4 weights, non-GATHER: max_rel=1.309e-07
+moe_mxfp8 MXFP4 weights: max_rel=1.257e-07, a pair alone the same bits
+moe_mxfp8 MXFP4 weights, squared-ReLU planes: 4 of 199168 codes a step off, 0 further, 0 scales differ
+moe_mxfp8 MXFP4 weights, non-GATHER: max_rel=1.257e-07
+  prompt down sectors, 17 + 97 rows: 44.672 us, 16.06 TFLOP/s
+  prompt down ordinary, 17 + 97 rows: 32.622 us, 21.99 TFLOP/s
+moe_mxfp8 MXFP4 resident down: bitwise equal, CPU max_abs=0.000e+00 max_rel=0.000e+00
+moe_mxfp8 MXFP4 weights column-major: 33 of 33 products bitwise equal to row-major (768x4096, 128x256, 256x512; 1, 8, 32 experts of 1..384 rows; gather and plain; relu2 planes)
+moe_mxfp8 weighted scatter-add: row-major max_rel=2.067e-07, colmajor_w4 max_rel=2.168e-07
+moe_mxfp8 UE8M0 0xFF zero-block: w4=0.000e+00 cm=0.000e+00 sectors=0.000e+00 mxfp8=0.000e+00
+mxfp4 up   8192 tok x 10 of 512:  2858.4 us (180.3 TOP/s)
+mxfp4 down 8192 tok x 10 of 512:  2178.5 us (236.6 TOP/s)
+mxfp4 768x4096, 28 experts x 320 rows: row-major 219.9 us, column-major 241.5 us (+9.8%, 233.4 TOP/s)
+moe_mxfp8_test: PASS
+moe_mxfp8_test OK
+mistral5_kernels_parity
+step write vs FP64: max abs 4.503e-07 relative 1.252e-03
+step read 0 vs FP64: max abs 5.150e-07 relative 2.554e-04
+step read 1 vs FP64: max abs 7.548e-07 relative 5.118e-04
+bench published read T4 3.761 us 144.6 effective GB/s
+bench stream_step write + 2 reads + q8_1, 4 rows: 4.09 us 129.5 GB/s
+bench relu2_q8_1 4096 values (the shared expert's window row): 1.5 us
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T1 full 27.328 us, main 20.726 us, helper 8.309 us, 2113.1/1757.0 logical GB/s
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T2 full 27.938 us, main 21.066 us, helper 8.311 us, 2078.9/1756.4 logical GB/s
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T3 full 31.238 us, main 23.074 us, helper 8.338 us, 1898.0/1750.7 logical GB/s
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T4 full 32.090 us, main 23.995 us, helper 8.300 us, 1825.1/1758.8 logical GB/s
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T1 paired 83.190 us, main 34.326 us, helper 14.716 us, 1701.1/1322.6 effective GB/s (logical weights)
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T2 paired 90.073 us, main 35.946 us, helper 15.101 us, 1624.4/1288.9 effective GB/s (logical weights)
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T3 paired 92.137 us, main 37.446 us, helper 15.892 us, 1559.4/1224.8 effective GB/s (logical weights)
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T4 paired 92.708 us, main 38.711 us, helper 16.358 us, 1508.4/1189.9 effective GB/s (logical weights)
+latent_combine vs FP64: max abs 6.186e-07 relative 2.572e-04
+bench latent_combine T1 1.647 us 22.4 effective GB/s
+bench latent_combine T4 1.645 us 84.1 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.272e-04
+bench mapped T1 4.254 -> 4.083 us 9.0 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.272e-04
+bench mapped T2 4.783 -> 4.167 us 17.0 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.572e-04
+bench mapped T3 5.905 -> 4.977 us 21.0 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.572e-04
+bench mapped T4 5.884 -> 4.929 us 28.1 effective GB/s
+bench moe_merge 1 host pairs x 768: 2.87 us, 1.07 GB/s
+bench moe_merge 4 host pairs x 768: 4.39 us, 2.80 GB/s
+bench moe_merge 16 host pairs x 768: 10.22 us, 4.81 GB/s
+bench moe_merge 40 host pairs x 768: 22.61 us, 5.44 GB/s
+bench peer suffix T1 4.814 us, 468.4 logical GB/s
+bench peer suffix T2 1.559 us, 571.5 logical GB/s
+bench peer suffix T3 1.846 us, 595.6 logical GB/s
+bench peer suffix T4 1.945 us, 672.9 logical GB/s
+prompt convolution vs FP64: max abs 1.995e-07 relative 3.846e-02
+bench gdp_conv_prompt 600 rows x 16896: 38.71 us, 2095 effective GB/s
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=64: out(cos=0.999993 l2_rel=3.75e-03 max_abs=1.01e-04 rel_f1e-2=7.30e-03 rel_gt1e-3=6.75e-02[n=79715] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.44e-04 rel_f1e-2=6.30e-02 rel_gt1e-3=6.00e-01[n=193323] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=64: out(cos=0.999993 l2_rel=3.75e-03 max_abs=1.01e-04 rel_f1e-2=7.30e-03 rel_gt1e-3=6.75e-02[n=79715] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.44e-04 rel_f1e-2=6.30e-02 rel_gt1e-3=6.00e-01[n=193323] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=64: out(cos=1.000000 l2_rel=1.18e-07 max_abs=4.04e-09 rel_f1e-2=2.20e-07 rel_gt1e-3=1.69e-06[n=79715] bad=0) st(cos=1.000000 l2_rel=8.82e-08 max_abs=3.92e-08 rel_f1e-2=1.54e-06 rel_gt1e-3=1.60e-05[n=193323] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=2049: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.15e-03 max_abs=8.17e-04 rel_f1e-2=6.31e-02 rel_gt1e-3=6.05e-01[n=193034] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=2049: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.15e-03 max_abs=8.17e-04 rel_f1e-2=6.31e-02 rel_gt1e-3=6.05e-01[n=193034] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=2049: out(cos=1.000000 l2_rel=1.19e-07 max_abs=5.17e-09 rel_f1e-2=2.44e-07 rel_gt1e-3=2.10e-06[n=2514431] bad=0) st(cos=1.000000 l2_rel=8.72e-08 max_abs=2.87e-08 rel_f1e-2=1.64e-06 rel_gt1e-3=1.27e-05[n=193034] bad=0)
+gdp_scan_tc_prompt strip_inv R=2049 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2049 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt split_inv R=2049 cut=1024: bitwise_ok
+gdp_scan_tc_prompt split_delta cut=1025 vs single R=2049: out(cos=0.999998 l2_rel=2.17e-03 max_abs=1.26e-04 rel_f1e-2=9.16e-03 rel_gt1e-3=9.98e-02[n=2514484] bad=0) st(cos=0.999993 l2_rel=3.78e-03 max_abs=1.04e-03 rel_f1e-2=6.57e-02 rel_gt1e-3=6.18e-01[n=193039] bad=0)
+gdp_scan_tc_prompt split_delta cut=1025 vs FP64_CPU R=2049: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.25e-03 max_abs=8.42e-04 rel_f1e-2=6.52e-02 rel_gt1e-3=5.42e-01[n=193034] bad=0)
+gdp_scan_tc_prompt offset_inv R=2049 r0=7: bitwise_ok
+gdp_scan_tc_prompt sep_state_inv R=2049: bitwise_ok
+gdp_scan_tc_prompt null_out_inv R=2049: bitwise_ok
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=2111: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.11e-04 rel_f1e-2=9.21e-03 rel_gt1e-3=7.41e-02[n=2587463] bad=0) st(cos=0.999995 l2_rel=3.32e-03 max_abs=9.70e-04 rel_f1e-2=6.86e-02 rel_gt1e-3=4.95e-01[n=193075] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=2111: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.11e-04 rel_f1e-2=9.21e-03 rel_gt1e-3=7.41e-02[n=2587464] bad=0) st(cos=0.999995 l2_rel=3.32e-03 max_abs=9.70e-04 rel_f1e-2=6.86e-02 rel_gt1e-3=4.95e-01[n=193075] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=2111: out(cos=1.000000 l2_rel=1.19e-07 max_abs=4.06e-09 rel_f1e-2=2.80e-07 rel_gt1e-3=2.44e-06[n=2587464] bad=0) st(cos=1.000000 l2_rel=9.05e-08 max_abs=4.09e-08 rel_f1e-2=1.52e-06 rel_gt1e-3=1.17e-05[n=193075] bad=0)
+gdp_scan_tc_prompt strip_inv R=2111 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2111 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=16384: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.28e-04 rel_f1e-2=1.10e-02 rel_gt1e-3=9.69e-02[n=20094026] bad=0) st(cos=0.999994 l2_rel=3.33e-03 max_abs=9.49e-04 rel_f1e-2=7.13e-02 rel_gt1e-3=5.04e-01[n=193168] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=16384: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.28e-04 rel_f1e-2=1.10e-02 rel_gt1e-3=9.69e-02[n=20094028] bad=0) st(cos=0.999994 l2_rel=3.33e-03 max_abs=9.49e-04 rel_f1e-2=7.13e-02 rel_gt1e-3=5.04e-01[n=193168] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=16384: out(cos=1.000000 l2_rel=1.19e-07 max_abs=4.44e-09 rel_f1e-2=2.87e-07 rel_gt1e-3=2.53e-06[n=20094028] bad=0) st(cos=1.000000 l2_rel=8.64e-08 max_abs=3.64e-08 rel_f1e-2=2.15e-06 rel_gt1e-3=1.31e-05[n=193168] bad=0)
+bench gdp_scan_tc_prompt R=16384 H=24 ld=18432 (62.3 MiB strip): gram+scan=7.743 ms tc=3.418 ms (2.27x, 247.8 vs 109.4 ms/32L)
+gdp_scan_tc_prompt strip_inv R=2064 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2064 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt prefix_inv R=64_vs_128[0..63]: bitwise_ok
+gdp_scan_tc_prompt zero_decay(15,37) vs FP32_GPU R=64: out(cos=0.999993 l2_rel=3.72e-03 max_abs=9.33e-05 rel_f1e-2=7.71e-03 rel_gt1e-3=6.93e-02[n=77717] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.42e-04 rel_f1e-2=6.07e-02 rel_gt1e-3=4.72e-01[n=193264] bad=0)
+gdp_scan_tc_prompt zero_decay(15,37) vs FP64_CPU R=64: out(cos=0.999993 l2_rel=3.72e-03 max_abs=9.33e-05 rel_f1e-2=7.71e-03 rel_gt1e-3=6.93e-02[n=77717] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.42e-04 rel_f1e-2=6.07e-02 rel_gt1e-3=4.72e-01[n=193264] bad=0)
+gdp_scan_fp32_gpu  zero_decay(15,37) vs FP64_CPU R=64: out(cos=1.000000 l2_rel=1.15e-07 max_abs=4.04e-09 rel_f1e-2=2.09e-07 rel_gt1e-3=1.82e-06[n=77717] bad=0) st(cos=1.000000 l2_rel=8.81e-08 max_abs=3.77e-08 rel_f1e-2=1.54e-06 rel_gt1e-3=1.19e-05[n=193264] bad=0)
+gdp segments in one launch: each the bits of its own window
+gdp_commit vs FP64: max abs 2.90e-08, max relative 6.61e-02
+prompt scan output vs FP64: max abs 4.802e-09 relative 4.949e-03
+prompt scan state vs FP64: max abs 3.353e-08 relative 9.686e-02
+gdp_scan vs FP64: output 2.43e-07 state 9.80e-07; gdp_scan_prompt: output 2.41e-07 state 1.01e-06
+bench gdp_prep 2048 rows x 24 heads: 253 us
+bench gdp_scan 2048 rows x 24 heads: 1521 us
+bench gdp_gram 2048 rows x 24 heads: 117.6 us, 883 effective GB/s
+bench gdp_scan_prompt 2048 rows x 24 heads: 852.8 us, 183 effective GB/s
+bench gate norm + projection T1 4.099 us 1187.1 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T2 4.546 us 1070.3 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T3 4.702 us 1034.9 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T4 4.807 us 1012.3 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T16 8.855 us 549.6 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gdp_commit 1 rows: separate 54.63 us, together 20.04 us (2601 effective GB/s, warm)
+bench gdp_commit 2 rows: separate 77.23 us, together 34.23 us (1574 effective GB/s, warm)
+bench gdp_commit 3 rows: separate 98.88 us, together 49.44 us (1126 effective GB/s, warm)
+kv_store fp8: max |stored - value| 0.1250
+sdsa_attend fp8: max rel err 2.81e-03
+sdsa_attend_rows fp8: max rel err 2.81e-03, against the chunked kernel 0.00e+00
+sdsa_attend with a row table: the same bits
+sdsa cells 720 bytes apart in one range: the same bits
+bench idx_scores 2048 rows x 16384 keys: 145 us
+bench idx_topk 2048 rows x 16384 keys: 266 us
+bench sdsa_attend 2048 rows x 2048 keys x 16 heads: 3449 us
+bench sdsa_attend 1 row x 1024 keys x 16 heads: 7.5 us
+bench sdsa_attend 1 row x 2048 keys x 16 heads: 8.2 us
+bench sdsa_attend_rows 2048 rows x 2048 keys x 16 heads: 1446 us
+bench decode  1 rows x 131072 keys: idx_scores 14 us, idx_topk 14 us, sdsa_attend 9 us
+bench decode  6 rows x 131072 keys: idx_scores 28 us, idx_topk 19 us, sdsa_attend 15 us
+bench decode 16 rows x 131072 keys: idx_scores 20 us, idx_topk 34 us, sdsa_attend 29 us
+kv_store int8: max |stored - value| 0.0118
+sdsa_attend int8: max rel err 3.98e-03
+sdsa_attend_rows int8: max rel err 3.98e-03, against the chunked kernel 0.00e+00
+head screen: 23/24 picks the full head's, log prob within 5.79e-03; listed rows the bits of the head
+head screen: rows repacked in place the whole pack's bytes
+mistral5_kernels_parity: all passed
+mistral5_kernels_parity OK

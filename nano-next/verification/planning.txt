@@ -1,0 +1,318 @@
+ok   both decoder positions exclude a partial, live or admitting companion
+ok   a stop for the slot being admitted stays queued
+ok   an ended request's stop and TRACE stay queued without holding the running slot's windows
+ok   a later stop cannot overtake an admission
+ok   an active slot's stop reaches the batch round before its next window
+ok   a stop queued behind a TRACE reaches the round and the TRACE stays in the queue
+ok   a stop queued behind a yield reaches the round and the yield stays for the read it names
+ok   the walk ends at the first line that is neither a leading stop nor a TRACE
+ok   no active slot: no window ready
+ok   during a read a queued admission does not hold the running slot's window, and the stop behind it waits
+ok   during a read with no slot running: no window
+ok   swapped-only active slot: no window ready
+ok   a stop for a swapped slot wakes one round to cancel it
+ok   a stopped swapped slot stays ready during a read
+ok   a runnable slot beside a swapped one still runs windows
+ok   a twelve-ms chunk gives three two-ms windows
+ok   a short chunk still gives a ready slot one window
+ok   no ready slot takes no window
+ok   a slot that stopped during the first window takes no more
+ok   a failed batch window ends the read
+ok   ungridded solo read spans the full text with no external lookahead
+ok   alone wider grid keeps a 7148-token checkpoint prefix in one chunk
+ok   alone grid provides full 8192-token lookahead across the next grid boundary
+ok   alone grid clamps lookahead at text_end on the penultimate chunk
+ok   alone grid has zero lookahead on the final chunk
+ok   active batch uses tighter window_rows with between=true and no wasted lookahead
+ok   a read shorter than the model's between minimum reads whole beside running slots
+ok   the between minimum leaves a read with no slot running on its alone grid
+ok   a rest under the least chunk joins the one before it
+ok   a rest of the least chunk is read on its own
+ok   a read's earlier chunks stay on the grid
+ok   a read that starts just before a grid line reads past it
+ok   a short first and a short last chunk join the same one
+ok   the least chunk leaves a read beside running slots on its grid
+ok   a least chunk beside running slots covers every read
+ok   no chunk of a longer read is under the least one
+ok   no chunk grows past the window grid
+ok   every cut beside running slots is whole tiles from the read's start
+ok   the cut before a short rest moves back
+ok   peer between-chunks slices active reads on 4096-token boundaries
+ok   peer between-chunks keeps reads under 2*4096 in one part
+ok   peer between-chunks with alone_rows=0 reads whole when no other slot decodes
+ok   beside-capable model stays on window_rows with beside=true
+ok   a stale yield cannot park another slot and leaves control commands ordered
+ok   a read finds its own yield behind pending commands without consuming them
+ok   one yield request parks a read once
+ok   a lone batch admission in slot 0 reads on the canonical grid
+ok   a lone batch admission in a secondary slot reads on the canonical grid
+ok   a one-slot server has no other slot to yield to and does not grid
+ok   a non-batched run with no slots does not grid
+ok   a lone admission with prompt cache off cannot yield and does not grid
+ok   an admission beside running slots still grids with prompt cache off
+ok   a solo GEN/SGEN read is not gridded when no batch is active
+ok   an already active slot does not grid
+ok   a batch admission in slot 0 can yield to BYIELD 0
+ok   a batch admission in a secondary slot can yield
+ok   a one-slot server cannot yield to another slot
+ok   a non-admission request cannot yield through yield_admission
+ok   an out-of-range slot cannot yield
+ok   a perplexity run never yields
+ok   a run with prompt cache off does not yield a partial read it cannot resume
+ok   cooperative prefill_yieldable advertises media yield
+ok   multi-slot gridded prompt cache advertises media yield
+ok   multi-slot alone-gridded prompt cache advertises media yield
+ok   multi-slot window-gridded prompt cache advertises media yield
+ok   single-slot server without prefill_yieldable does not advertise media yield
+ok   prompt cache off does not advertise media yield
+ok   ungridded model without prefill_yieldable does not advertise media yield
+ok   a deferred prompt gets a bounded turn without selecting an existing decoder
+ok   an already decoding slot needs no extra windows before a resumed read
+ok   a failed first window cannot resume the prompt
+ok   a cancellation takes priority over a deferred first window
+ok   the first turn never asks a request to decode past its token limit
+ok   an admission's first raw token does not exhaust its initial turn
+ok   a KV-stalled admitted slot cannot monopolize control while an older decoder advances
+ok   a queued stop ends the admitted slot before the parked read resumes
+ok   pending control commands retain their place before extra first windows
+ok   an admitted slot preempted for KV room does not hold the read back for rounds of the others
+ok   a model that yields inside a chunk always gives the admitted slots their turn before the read resumes
+ok   a between-rounds model that parked at a chunk's end gives the turn too
+ok   a model that reads beside the running slots overlaps them anyway and takes no turn
+ok   a short rest is read first, not held back behind a turn
+ok   with no slot running there is no one to give a turn to
+ok   the turn comes when the resumed read starts, not between its chunks
+ok   a read that never gave way takes no turn of this kind
+ok   a read that yields inside a chunk lets control lines in during its turn
+ok   the turn before a read that parked at a chunk's end lets control lines wait
+ok   the turn before a fresh read lets control lines wait
+ok   a multi-chunk between-rounds read gives newly admitted slots their first turn
+ok   a short one-part read keeps immediate batch admission
+ok   with no running sibling, no first turn is taken
+ok   a model without between-rounds chunking does not take a fresh first turn
+ok   a beside-decode model already overlaps chunk 1 and skips the fresh first turn
+ok   without a between_min_rows override, window_rows is the floor
+ok   a prompt that arrives with others is read whole before their replies start
+ok   a model that states no burst rows keeps its other rules
+ok   a long prompt is not read whole
+ok   the first replies wait for a bounded number of rows
+ok   a reply past its first window is never held for a burst
+ok   a first token drawn before the batch does not end the burst
+ok   a scoring slot that has fed rows is not held
+ok   a swapped-out slot does not count
+ok   with no slot decoding there is no burst
+ok   resuming every chunk of uneven prompt parts preserves every original boundary without rereading rows
+ok   a wide read resuming in prompt windows partitions its remainder to fit them
+ok   tail: tail of exactly rows accepted
+ok   tail: rows+1 rejected
+ok   tail: two-row tail accepted at rows 2
+ok   tail: a tail not ending at n-1 rejected
+ok   tail: turn_at 0 rejected
+ok   tail: turn_at -1 rejected
+ok   tail: at != turn_at rejected
+ok   tail: rows 1 rejected
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: minimal passes including reply
+ok   read: no fold at intermediate checkpoint
+ok   read: no reply window
+ok   a folded row's counter plus its forced rows is the draw index
+ok   the folded tail's last row counts the history plain decode counts for the last prompt token
+ok   drafts_ahead returns 0 when max_window <= 1 without clamp UB
+ok   drafts_ahead clamps to [max(T, 2), most - 1]
+ok   one slot: its drafts' rows, then the rest of the cap
+ok   the likelier drafts take the rows first, then the leftover rows go round the slots
+ok   each row to the slot whose next draft is likeliest kept
+ok   without drafts the rows go round in turn
+ok   a tie goes to the earlier slot
+ok   with no more slots than rows the shares add up to the cap, so one pass serves all
+ok   more slots than rows: each may take the cap
+ok   drafts while all of them stay above half, at least two, at most four
+ok   a quarter of the slots busy: the bar falls to an eighth
+ok   no more drafts than the slot has
+ok   past the cap the least likely drafts beyond the first two come off first
+ok   then a row at a time from the slot with most, the later slot first
+ok   more slots than rows: each may take the cap
+ok   one slot keeps its window
+ok   windows that fit together keep their rows
+ok   the window wanting less is served in full, the other takes the rest
+ok   equal wants split evenly
+ok   a remainder row goes to the earlier slot
+ok   packed windows never verify an absent draft
+ok   a later chance cannot rescue a rejected fourth draft or retract an accepted one
+ok   both the proposal and the backed share bound a packed window
+ok   a slot or two split the rows evenly
+ok   every slot drafts: the remainder rows go to slots (3, 3, 2 after fair shares)
+ok   an even split keeps its rows
+ok   one row a slot stays one row: no round where only some slots draft
+ok   12 rows over 5 slots: 3, 3, 2, 2, 2
+ok   no rows or no slots: one row at least
+ok   a full draft job takes the whole batch's rows, whatever the round's slots
+ok   a job of other models takes its share of the rows over the round's slots
+ok   a full draft job shares its rows over its own slots, others over the round's
+ok   6-slot continuation budget gives the 3-slot microbatch the full 64-row cap
+ok   6-slot continuation keeps three 16-row full-draft windows intact (not clipped to 11, 11, 10)
+ok   6-slot continuation trims 66 rows fairly to the 64-row microbatch cap
+ok   4-slot full-draft continuation keeps 4 rows per slot inside an 8-row microbatch
+ok   6-slot full-draft continuation trims 9 rows to 3, 3, 2 inside an 8-row microbatch
+ok   small windows in full, the rest split what is left
+ok   with no more slots than rows the shares fill the pass or every window, so one pass serves all
+ok   every share is 1 to the window's rows, a held window within a row of the largest share
+ok   more slots than rows: each may take the cap
+ok   two halves run as one batch
+ok   the base model's windows and adapters' never share a group
+ok   without an adapter the groups stay as they are
+ok   three shares run as one batch
+ok   two full windows run one after the other
+ok   first fit: a later window fills the first group
+ok   first fit skips a window that does not fit
+ok   no windows, no groups
+ok   batch_groups caps segments per group at kWindowSegsMax
+ok   batch_groups honors an explicit max_segs cap
+ok   oversized windows run alone and are never dropped
+ok   every window lands in exactly one group within the cap
+ok   split_pipeline_groups: empty
+ok   split_pipeline_groups: single window stays single
+ok   split_pipeline_groups: 2 windows split into 2 microbatches
+ok   split_pipeline_groups: 4 equal windows balance 2+2 in slot order
+ok   split_pipeline_groups: uneven windows balance row sums (5 vs 5)
+ok   split_pipeline_groups: 3 windows balance (3 vs 4)
+ok   split_pipeline_groups: overflow falls back to batch_groups
+ok   split_pipeline_groups: sound and slot-ordered across all 3-window cases
+ok   batch_confident_shares: active_slots preserves full-round theta (0.50 vs 0.25)
+ok   split_pipeline_groups: 33-slot 17/16 split passes worthwhile gate on both halves with combined rows
+ok   GroupPolicy: unreachable group counts do not force repeated splits
+ok   GroupPolicy: unreachable group counts do not force repeated splits
+ok   GroupPolicy: unreachable group counts do not force repeated splits
+ok   GroupPolicy: a model whose wide window is cheapest keeps one group (tries only)
+ok   GroupPolicy: a window that is dearer a row past a bend splits into groups below it
+ok   GroupPolicy: after the narrow groups turn dear it goes back to one group
+ok   GroupPolicy: a number the retries skipped over is measured again and one group comes back
+ok   GroupPolicy: retries of a number clearly behind back off
+ok   GroupPolicy: a run's ramp does not keep its steady rounds in a split
+ok   GroupPolicy: every window is in exactly one group within the cap
+ok   GroupPolicy: stale probe from another class does not corrupt uncalibrated class mean
+ok   GroupPolicy: uncalibrated class keeps faster single group after stale probe switch
+ok   SpecPolicy: drafts stay where they pay
+ok   SpecPolicy: one row a slot where drafts cost more than they return
+ok   SpecPolicy: a lone slot always drafts
+ok   SpecPolicy: the drafts come back once they pay again
+ok   SpecPolicy: retries of an arm clearly behind back off
+ok   SpecPolicy: lone slot during a retry closes it cleanly
+ok   DraftCost: starts uncalibrated
+ok   DraftCost: uniq(R) models sublinear unique-expert saturation
+ok   DraftCost: invalid observations do not calibrate
+ok   DraftCost: empty joint returns empty shares
+ok   DraftCost: cap < n leaves 1 row per slot
+ok   DraftCost: most == 1 leaves 1 row per slot
+ok   DraftCost: uncalibrated exploration stays within [1, most] and cap
+ok   DraftCost: uncalibrated exploration stays within [1, most] and cap
+ok   DraftCost: uncalibrated exploration stays within [1, most] and cap
+ok   DraftCost: uncalibrated exploration stays within [1, most] and cap
+ok   DraftCost: calibrated after 40 windows across widths
+ok   DraftCost: NNLS predicts window cost within 5%
+ok   DraftCost: asymmetric slots give high-confidence slot full window and prune junk slot to 1
+ok   DraftCost: cap == n leaves 1 row per slot
+ok   DraftCost: all low-confidence slots prune to 1 row each
+ok   DraftCost: dense (0, 0) model calibrates cleanly
+ok   DraftCost: set_experts clamps k > n_expert so uniq(R) stays monotone and finite
+ok   DraftCost: k == n_expert returns n_expert without pow(0, R)
+ok   DraftCost: negative n_expert disables unique-expert term
+ok   DraftCost: sub-microsecond observations (< 1e-3 ms) are rejected before squaring
+ok   DraftCost: 1-microsecond boundary observation calibrates cleanly
+ok   DraftCost: shares ignores non-finite and non-positive joint probabilities
+ok   DraftCost: uncalibrated exploration snaps total rows onto executable buckets
+ok   DraftCost: calibrated trim_rows lands on an executable bucket without picking trimmed intermediate widths
+ok   DraftCost: identity trim_rows matches unbucketed shares
+ok   DraftCost: n > trim_rows(n) keeps the 1-row-per-slot floor executable
+ok   DraftCost::shares lookahead skews P=0.55
+ok   causal DraftCost::shares gives P=0.50
+ok   greedy DraftCost::shares unchanged
+all passed

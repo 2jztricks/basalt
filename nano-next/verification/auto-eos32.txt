@@ -1,0 +1,20 @@
+reference basalt mistral5: peer projections active for one to four decode rows
+reference basalt mistral5: peer read rows=522 layers=28 peer_slots=172 main_uploads=2414 peer_uploads=2401 unchosen=4934 peer_pairs=89539 pairs=146160
+reference basalt serve: prompt 523 tokens = 0 reused + 523 read in 4066 ms (128.6 tok/s), net read in 4066 ms (128.6 tok/s), 96 generated in 1191 ms (80.6 tok/s), drafts accepted 58 of 105, 1 checkpoints
+reference basalt mistral5: peer read rows=1690 layers=28 peer_slots=172 main_uploads=2728 peer_uploads=2714 unchosen=3922 peer_pairs=287745 pairs=473200
+reference basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 672 ms (2516.3 tok/s), net read in 672 ms (2516.3 tok/s), 96 generated in 310 ms (310.0 tok/s), drafts accepted 55 of 96, 1 checkpoints
+reference basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=96 main_uploads=3192 peer_uploads=3177 unchosen=2818 reused=0 peer_pairs=519668 pairs=1149680 batches=183 GB0=21 G
+reference basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 930 ms (4418.3 tok/s), net read in 930 ms (4418.4 tok/s), 94 generated in 324 ms (290.1 tok/s), drafts accepted 52 of 101, 1 checkpoints
+reference [96, 96, 94] ['5a0e80d1ae3b9f05e1afb38916579117511ee63634afa6499bea3bcb6e8e338b', '2b9e72dd27219a435b0f154f2fdcf2128566851ad9a5966027259837dc0ab3f4', 'f27db0f1da4f25c0f4689dd564264a0341e06230f2a90a9232dc795a741ffd82']
+candidate basalt mistral5: peer projections active for one to four decode rows
+candidate basalt mistral5: peer read rows=522 layers=28 peer_slots=172 main_uploads=2415 peer_uploads=2400 unchosen=4937 peer_pairs=89804 pairs=146160
+candidate basalt serve: prompt 523 tokens = 0 reused + 523 read in 719 ms (727.3 tok/s), net read in 719 ms (727.3 tok/s), 85 generated in 339 ms (250.6 tok/s), drafts accepted 54 of 83, 1 checkpoints
+candidate basalt mistral5: peer read rows=1690 layers=28 peer_slots=172 main_uploads=2722 peer_uploads=2708 unchosen=3941 peer_pairs=285185 pairs=473200
+candidate basalt serve: prompt 1691 tokens = 0 reused + 1691 read in 674 ms (2509.9 tok/s), net read in 674 ms (2509.9 tok/s), 96 generated in 300 ms (320.0 tok/s), drafts accepted 57 of 95, 1 checkpoints
+candidate basalt mistral5: peer read mode=2 rows=4106 chunks=1 layers=28 banks=2 slots_per_bank=94 main_uploads=3193 peer_uploads=3181 unchosen=2838 reused=0 peer_pairs=514297 pairs=1149680 batches=182 GB0=21 G
+candidate basalt serve: prompt 4107 tokens = 0 reused + 4107 read in 931 ms (4413.3 tok/s), net read in 931 ms (4413.3 tok/s), 94 generated in 311 ms (302.7 tok/s), drafts accepted 52 of 97, 1 checkpoints
+candidate [85, 96, 94] ['9ceff6b4ca31753d63067084c10cafff17b2c29b615119aa33fcd451ae0367a6', '589a6a00d38180b1b65dfaa1dbd5b8b5196ddb477969b29c2ff493a25720f5f1', 'f27db0f1da4f25c0f4689dd564264a0341e06230f2a90a9232dc795a741ffd82']
+Traceback (most recent call last):
+  File "<stdin>", line 18, in <module>
+AssertionError
+refused: bench exit 1

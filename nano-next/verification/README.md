@@ -1,0 +1,91 @@
+# Tracing the BreadChonk v4 conversation peak
+
+[Starting point](../review/) · [Pack and conversion](../../mapped-window/#pack) · [Service configuration](../combined/two-card.json) · [Checksums](../SHA256SUMS)
+
+## What reproduced
+
+The [archived console series](../../page/tuned-two-cards.json) reached [288.8 tokens/s](../../cards/tuned-two-cards.png) once in five runs. The median was 271.7. That was a different build based on Nano.3. We also ran the original executable again with two fixed seeds. Conversation reached 255.7 and 286.0. No row below uses the old card as a result for a new build.
+
+The [previous integration](https://github.com/2jztricks/basalt/pull/2) is the baseline. Its tree is identical to the measured source at [51bd13e2f3](https://github.com/2jztricks/basalt/tree/51bd13e2f326789cfd81bfca4aef732bb47b7d12). The two changes common to the candidates are
+
+1. [bc55c8619](https://github.com/2jztricks/basalt/commit/bc55c8619) gives one eligible greedy text request up to 32 rows of independent verification space. The segmented batch keeps its existing bound. Admission, a second active or partial slot, constraints, images and adapters exclude the wider copy path. This helps long predictable spans.
+2. [051ba64ae](https://github.com/2jztricks/basalt/commit/051ba64ae) checks placement on both GPUs and in RAM. When backing stays stable it only looks up changed slots. Backing changes keep the full rebuild.
+
+We also tried [repacking the resident weights](https://github.com/2jztricks/basalt/commit/ae2fe9f9e) for 64 outputs and writing coalesced results directly to mapped rows on the helper. It recovered a lot of JSON throughput with dynamic placement but slowed all three fixtures with frozen placement. That experiment is available separately. The CPU path keeps the reduction order of the reference. We did not port the old approximate activation function or add expert skipping.
+
+## Fixed requests with adaptive placement
+
+[Timings, output hashes, usage and binary hashes](screen.json). Each executable started cold and ran conversation, structured JSON and prose in order twice. The server used the linked two-slot config with a 1,048,576-token limit. These were short prompts. For each fixture the rate is total predicted tokens divided by total predicted seconds. This is a screening run with only two seeds.
+
+| Source in order of addition | Conversation | JSON | Prose |
+| --- | ---: | ---: | ---: |
+| Archived Nano.3 executable | 270.0 | 1,077.8 | 270.2 |
+| Previous integration | 256.4 | 853.9 | 252.3 |
+| Wider lone copy | 260.5 | 1,021.3 | 247.7 |
+| Plus incremental placement tables | 264.0 | 1,036.8 | 251.1 |
+| Plus 64-output layout | 264.1 | 1,088.8 | 251.9 |
+
+The three intermediate candidates have the same six text hashes. The archived and previous builds produce different texts. For conversation on the second seed, the original got 2.105 output tokens per window at 7.361 ms, versus 2.012 at 7.438 ms for the 64-output variant. This is a difference in work per window as well as time per window. It does not isolate a kernel effect or establish equal model quality.
+
+To reconstruct the requests, load the repository's `serve/web/bench.js`, call `benchBody` for `conv`, `struct` and `prose` with the served alias, set `seed` to 897 and then 898, and use `round00` and `round01` for the nonce. Timings use `predicted_n` and `predicted_ms`. The console below runs its own standard benchmark separately.
+
+## Native Basalt console
+
+Each cell is the median across all cards in that series. The last column links to the complete card with the highest conversation rate. Each series starts a fresh service, including cold prefill in its first run. Generated lengths and acceptance vary. These small series indicate the spread and do not establish a guaranteed rate.
+
+| Source | Cards | Conversation | JSON | Prose | Prefill | Peak conversation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Previous integration](../review/complete/results.json) | 3 | 246.9 | 845.6 | 240.0 | 7,379.2 | [268.0](../review/complete/run2.png) |
+| [64 outputs, ae2fe9f9eb](results.json) | 5 | 261.0 | 1,061.4 | 244.5 | 7,366.0 | [277.6](run4.png) |
+
+## Frozen placement
+
+The command below fixes the expert profile, disables adaptive tier changes and starts one fresh process per run. Each comparison uses A B B A order. Each run has 2,581 primary and 4,292 helper slots, 33,739 MiB in RAM and zero spill. The recorded lossy flags list is empty. The setting is intentionally different from the interactive console. JSON, for example, verifies about 12.48 tokens per window here. The frozen-tier flag explicitly disables the wider greedy lookup. This comparison checks the other paths for regressions. Percentages use the means of each arm.
+
+[One earlier control](short-control.json) and [the two common commits](short-two.json) gave 171.1 versus 171.5 in conversation, 291.5 versus 290.4 in JSON and 218.4 in both prose runs. This single pair cannot establish a speed gain. The intermediate tree differs from the published two-commit change only in the slot-guard test.
+
+### 64-output experiment
+
+[A](1-A.json) · [B](2-B.json) · [B](3-B.json) · [A](4-A.json). A is 51bd13e2f3 and B is ae2fe9f9eb.
+
+| Fixture | ms/window | passes/s | tokens/s | Change |
+| --- | --- | --- | --- | ---: |
+| Conversation | 12.229, 13.079, 13.075, 12.222 | 81.77, 76.46, 76.48, 81.82 | 171.3, 160.1, 160.2, 171.3 | -6.51% |
+| JSON | 42.686, 48.545, 48.518, 42.562 | 23.43, 20.60, 20.61, 23.49 | 292.4, 257.1, 257.3, 293.3 | -12.17% |
+| Prose | 8.131, 8.334, 8.336, 8.119 | 122.98, 119.99, 119.96, 123.17 | 218.2, 212.9, 212.8, 218.6 | -2.52% |
+
+The warm resident DOWN microbench against row-major also regressed. Two rows took 7.488 versus 5.511 µs per call (669.5 versus 909.7 logical GB/s). Three rows took 9.024 versus 6.696 µs (555.6 versus 748.7 GB/s). The microbench uses a different reference from the system benchmark.
+
+## Correctness and limitations
+
+- [Build checks](checks.txt), [batch planning](planning.txt) and [GPU and CPU tests](parity.txt) passed. The 64-output sector path matched row-major exactly at widths 1, 2, 3, 4, 8, 16 and 32 and on rollback. Maximum error against FP64 was 1.621e-5 absolute and 2.967e-3 relative for nonzero values. The CPU sector test reported 5.972e-6 absolute and 1.190e-4 relative.
+- [All 2,100 greedy output IDs](id-full32.txt) matched the previous integration on three fixtures, 700 each, with frozen placement. [Two-slot testing](dual31.txt) matched all eight interleavings against solo with speculation off and frozen placement.
+- With a 1M limit, speculation set to four and no explicit profile, [all eight interleavings differed from solo](dual32.txt). The separate [adaptive prompt comparison](auto-eos32.txt) matched only one of three outputs between builds. The first two inputs were 523 and 1,691 tokens. The matching input was 4,107 tokens. The cap was 96 generated tokens. These results rule out a blanket claim of identical output. No comparison to an unquantized reference was run.
+- [Repeated slot comparison](latest-seats33.txt) used the same two prompts alone and in both orders, 160 tokens each. The prior build (fullmain31), 64-output trial (review64) and its updated integration (latest64) each differed from their own solo sequence on 8/8 batch calls. Between fullmain31 and review64, 0/10 output hashes matched including the two solo prompts. Between review64 and latest64, 8/10 matched. No numerical equivalence claim is made for dynamic placement.
+
+## Reproduce
+
+Use the [pack source and conversion](../../mapped-window/#pack). The pack is 59,214,119,824 bytes, SHA-256 `a1b1737fc839e2a9aa9d710d4903e599a4015523087c51f57a59caedd4704670`. The machine has a Ryzen 9 7950X3D, 128 GB RAM, RTX 5080 16 GB (360 W) first and RTX 5060 Ti 16 GB (180 W) second. Both links are PCIe 5.0 x8. The engine reports no direct peer reachability. It uses mapped host transfers. Linux x64, CUDA 13.0.88, driver 620.70.06, Release, SM 120.
+
+Clone the PR branch below, or use one of the tested patch applications. For a clean upstream checkout at 7b156b7cdb8b24eec616fb03c2b778f2baf03c58, [proposal.diff.gz](proposal.diff.gz) includes the rest of the two-card work and the host KV bound. Use [proposal-review.diff.gz](proposal-review.diff.gz) only on the previous fork integration 8d27c6f71. In either checkout, run `gzip -dc FILE.diff.gz | git apply --index -` then compare `git write-tree` to [apply.txt](apply.txt). An application check only verifies the source tree. Results below always name the exact executable tested.
+
+```sh
+git clone --branch nano-verification https://github.com/2jztricks/basalt.git
+cd basalt
+git checkout --detach 051ba64ae133928e71cd029fa354b5a58af88d53
+export CUDA_VISIBLE_DEVICES=0,1 CUDA_DEVICE_ORDER=PCI_BUS_ID OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120-real -DBASALT_MODELS=mistral5 -DBASALT_BUILD_BENCH=ON -DBUILD_TESTING=ON
+cmake --build build --parallel 12 --target basalt basalt-bench basalt-device basalt-vision python_env mistral5_kernels_parity native_expert_parity moe_mxfp8_test mxfp4_cpu_rows_test mistral5_residency_test
+```
+
+[Use the same config](../combined/two-card.json) on each checkout. Set the path to the model and a separate empty private restore directory for each arm. The configuration listens on loopback and writes up to 32 GiB of conversation data to disk. Run the Share benchmark from the Basalt console. For the CLI test, set PACK to the model and REF to the absolute path of the baseline executable. Stop the service and run each arm separately with a fresh log directory.
+
+```sh
+bin/basalt serve --python .venv/bin/python --config two-card.json
+
+bin/basalt-bench --model "$PACK" --fixtures data/bench/mistral5 --gpu 0,1 --gpu-mode peer --peer-reserve-mib 1280 -t conv,struct,prose -r 1 --seed 897 -o json --logs "$(mktemp -d)" --kv int8 --pool-workers 11 --expert-cache 2600 --max-context 65536 --max-running 2 --diag-tier-frozen --expert-profile data/profiles/mistral5-72x512.prof
+
+.venv/bin/python tools/greedy_identity.py "$REF" bin/basalt --model "$PACK" --tokens 700 -- --gpu 0,1 --gpu-mode peer --peer-reserve-mib 1280 --spec 4 --max-context 65536 --max-running 2 --kv int8 --pool-workers 11 --expert-cache 2600 --diag-tier-frozen --expert-profile data/profiles/mistral5-72x512.prof
+```
+
+For the 64-output experiment alone, [ae2fe9f9eb](https://github.com/2jztricks/basalt/tree/ae2fe9f9ebcbfd1e41a0e296e1af23dbe80edf06) corresponds to [all.diff.gz](all.diff.gz) on ef94da16e or [increment.diff.gz](increment.diff.gz) on 8d27c6f71. The [7b156b7cd integration](https://github.com/2jztricks/basalt/tree/8ec86701f9e125e65a7814c4baab6786453388ff) has its own [latest.diff.gz](latest.diff.gz) and [build checks](latest-checks.txt). It preserves the upstream bound on host KV staging independently of the prompt length used to schedule overlapping prefill. Each patch is standalone. Use only one patch for the selected base. [Applied tree IDs](apply.txt) have been verified with a clean index.

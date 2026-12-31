@@ -1,6 +1,8 @@
 # Mistral 5 Nano on two GPUs
 
-**[Latest integration, before and after the other four commits](review)**
+**[Verification changes, 288.8 peak analysis and patches](verification/)**
+
+[Previous integration, before and after the other four commits](review)
 
 [Additional 1M-limit check](context-check/) compares automatic and frozen placement. Some automatic runs differ from upstream.
 
