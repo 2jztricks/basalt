@@ -1,6 +1,6 @@
 #pragma once
 #include <cstring>
-#include <unordered_set>
+#include "models/mistral5/kernels/peer_tiles.hpp"
 // Experimental same-layer GDP split. One shared model stream, one target window at a time.
 // The existing tier still handles expert routing. The second card also computes independent output rows.
 #include "basalt/core/on_device.hpp"
@@ -17,23 +17,6 @@
 
 namespace basalt::models::mistral5 {
 namespace asym {
-void publish_step(float*, const float*, const float*, const float*, const float*, float, const StreamRead*, int, float, int, void*,
-                  cudaStream_t);
-void bring(const void*, int, int, cudaStream_t);
-void move_rows(const void*, void*, int, int, int, cudaStream_t);
-inline void check(cudaError_t e, const char* how) {
-    if (e != cudaSuccess) throw std::runtime_error(std::string("peer projection ") + how + " " + cudaGetErrorString(e));
-}
-void branch_near(const uint8_t*, const uint8_t*, const void*, void*, float*, float*, int, float, cudaStream_t);
-void branch_far(const uint8_t*, const uint8_t*, const void*, void*, float*, int, float, cudaStream_t);
-void branch_finish(float*, const float*, const float*, int, cudaStream_t);
-void four_grid(const void*, const void*, float*, int, int, int, cudaStream_t);
-void helper_grid(const void*, void*, const uint8_t*, void*, int, int, cudaStream_t);
-void grid_run(float*, const float*, int, const float*, const float*, int, float*, float*, float*, const float*, const float*,
-              const float*, float*, float*, const float*, float, void*, const uint8_t*, float*, cudaStream_t);
-void fold_prep(float*, const float*, int, const float*, const float*, int, float*, float*, float*, const float*, const float*,
-               cudaStream_t);
-
 // Shared by the sessions of one model. Only unbatched windows use these buffers.
 class Stripe {
     static constexpr int K = 3072, N = 18432, cap = 4, rowbytes = K / 128 * 132, qbytes = K / 32 * 36, take = 4608;
@@ -206,21 +189,9 @@ public:
                 shards.size() >= 4)
                 throw std::runtime_error("peer projection invalid FFN");
             check(cudaMemcpy(in.data(), u.w, in.size(), cudaMemcpyDeviceToHost), "ffn up source");
-            constexpr int s = 32 * 3168;
-            for (int j = 0; j < 96; ++j)
-                std::memcpy(out.data() + j * s, in.data() + (4 * j + 3) * s, s);
+            compact_up(in.data(), out.data());
             check(cudaMemcpy(in.data(), v.w, in.size(), cudaMemcpyDeviceToHost), "ffn down source");
-            // Match pair_layout exactly. Each of the 192 output tiles has 384 input
-            // groups followed by its scales. Retain the same fourth groups as the up product.
-            constexpr int codes = 512, scales = 16, bytes = codes + scales;
-            for (int r = 0; r < K / 16; ++r) {
-                const auto* src = in.data() + r * 384 * bytes;
-                auto* dst = out.data() + upbytes + r * 96 * bytes;
-                for (int j = 0; j < 96; ++j) {
-                    std::memcpy(dst + j * codes, src + (4 * j + 3) * codes, codes);
-                    std::memcpy(dst + 96 * codes + j * scales, src + 384 * codes + (4 * j + 3) * scales, scales);
-                }
-            }
+            compact_down(in.data(), out.data() + upbytes);
             core::OnDevice on(helper);
             auto* dst = slab + shards.size() * 2 * upbytes;
             check(cudaMemcpy(dst, out.data(), out.size(), cudaMemcpyHostToDevice), "ffn upload");
