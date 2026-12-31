@@ -1,0 +1,40 @@
+live service stopped
+== conv BUILD_main/bin/basalt --diag-gpu-trace
+exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 156, RAM 356, file 0; main card copies 89 (11052 MiB free as the tier opened)
+gpu check: 400 steps recorded
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 75.7 ms
+== conv bin/basalt --diag-gpu-ref
+exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 156, RAM 356, file 0; main card copies 89 (11052 MiB free as the tier opened)
+basalt mistral5: MXFP4 sectors in 28 target layers, 9968 RAM, 4368 GPU, 0.522 s
+gpu check: 400 steps, 400 bitwise equal, greedy identical, max |dlogit| 0, KLD 0 (max step 0), top-1 100.00%: BITWISE
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 59.1 ms
+== struct BUILD_main/bin/basalt --diag-gpu-trace
+exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 156, RAM 356, file 0; main card copies 89 (11052 MiB free as the tier opened)
+gpu check: 400 steps recorded
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 32.8 ms
+== struct bin/basalt --diag-gpu-ref
+exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 156, RAM 356, file 0; main card copies 89 (11052 MiB free as the tier opened)
+basalt mistral5: MXFP4 sectors in 28 target layers, 9968 RAM, 4368 GPU, 0.514 s
+gpu check: 400 steps, 400 bitwise equal, greedy identical, max |dlogit| 0, KLD 0 (max step 0), top-1 100.00%: BITWISE
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 24.6 ms
+== prose BUILD_main/bin/basalt --diag-gpu-trace
+exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 156, RAM 356, file 0; main card copies 89 (11052 MiB free as the tier opened)
+gpu check: 400 steps recorded
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 166.5 ms
+== prose bin/basalt --diag-gpu-ref
+exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 156, RAM 356, file 0; main card copies 89 (11052 MiB free as the tier opened)
+basalt mistral5: MXFP4 sectors in 28 target layers, 9968 RAM, 4368 GPU, 0.509 s
+gpu check: 400 steps, 400 bitwise equal, greedy identical, max |dlogit| 0, KLD 0 (max step 0), top-1 100.00%: BITWISE
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 124.7 ms

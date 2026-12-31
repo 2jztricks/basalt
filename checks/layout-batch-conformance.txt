@@ -1,0 +1,10 @@
+batch check exit 0
+basalt mistral5: peer GPU 1: 4524 experts
+basalt mistral5: MXFP4 sectors in 28 target layers, 9968 RAM, 4368 GPU, 1.472 s
+company pass: 96 windows compared, 0 differ, first differing window: none
+control pass (company again): 96 windows compared, 0 differ, first differing window: none
+batch check: 96 windows compared, 0 differ, 0 not repeatable alone, 0 differ in the staged pass, 0 differ in the overlapped pass, 0 differ in the control pass: PASSED
+session copy check: 2 copies, 32 greedy/logit/native-logprob rows identical, max |d_logprob|=0: PASSED
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 38.3 ms
+solo: 900 tokens; 24 batch runs
+GREEDY IDENTICAL
