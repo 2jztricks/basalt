@@ -720,6 +720,12 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
         // After sparse attention the card's experts can finish before the shared MLP. Collect
         // and project the routed rows on their own stream while the mixer writes its update.
         const bool overlap = fork && b.moe.layer >= 0 && b.b.kind == Kind::Sdsa;
+        // For DeltaProduct, only normalize on the expert stream. The latent projection
+        // still needs scratch owned by the shared MLP until the join.
+        const bool early = stripe && b.b.kind == Kind::Gdp && b.moe.layer >= 0 && !w.prompt_rows(rows) &&
+                           !m_.adapters() && w.latn != w.lat && w.latn != w.xf && w.latn != w.upd &&
+                           m_.experts()->off_card() && b.moe.lat_up.w && b.moe.lat_up.rows == E &&
+                           b.moe.lat_up.K == g_.n_latent;
         const auto finish = [&] {
             Mx8 warm;
             if (bi + 1 < blocks.size()) {
@@ -773,6 +779,14 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
                     if (route_first) decode_own(w, b.moe, rows, ids);
                     else moe_start(w, b.moe, w.xr, rows, true);
                     if (overlap) finish();
+                    if (early) {
+                        const auto& mw = b.moe;
+                        if (!m_.experts()->merge(mw.layer, rows, w.ex_rows, stream_, mw.lat_up.w,
+                                               (size_t) E * g_.n_latent * sizeof(uint16_t), w.rw,
+                                               mw.lat_norm, g_.rms_eps, w.latn))
+                            latent_combine(w.ex_rows, w.rw, rows, g_.n_used, g_.n_latent, mw.lat_norm,
+                                           g_.rms_eps, w.latn, stream_);
+                    }
                 }
                 std::swap(stream_, side_);
                 cudaEventRecord(join_ev_, side_);
@@ -802,7 +816,10 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
         if (fork) {
             cudaStreamWaitEvent(stream_, join_ev_, 0);
             if (overlap) bk::pdl_state().plain = 1;   // the next residual reads both streams
-            else finish();
+            else if (early) {
+                bk::pdl_state().plain = 1;
+                bf16(w, b.moe.lat_up.w, E, g_.n_latent, w.latn, rows, w.routed, E);
+            } else finish();
         }
         pend = {w.upd, w.routed, b.ffn.write, b.ffn.retain};
         steer(bi);
