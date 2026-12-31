@@ -471,13 +471,10 @@ __global__ void __launch_bounds__(Remote ? 128 : 384, 2)
     const unsigned* xg = x + 9 * codes * c;
     const unsigned* x0 = x + 9 * codes * (t * 2 < t_count ? t * 2 : 0);
     const unsigned* x1 = x + 9 * codes * (t * 2 + 1 < t_count ? t * 2 + 1 : 0);
-    // Two 16-output CTAs share one channel-layout tile. Preserve the existing
-    // reduction subtree and signed-zero masks on both the main and helper.
-    const unsigned char* base = w + (size_t)(r >> 1) * nb * 1056;
-    const unsigned* tile = reinterpret_cast<const unsigned*>(base) + 8 * t + g;
-    const unsigned* sc = reinterpret_cast<const unsigned*>(base + (size_t)nb * 1024) + g;
-    const unsigned shift = (r & 1) * 16;
-    const unsigned perm = shift ? 0x7362 : 0x5140;
+    // Keep the 16-output tile of the ordinary paired kernel on both devices.
+    const auto* base = w + (size_t)r * nb * 528;
+    const auto* tile = reinterpret_cast<const unsigned*>(base) + 8 * t + g;
+    const auto* sc = reinterpret_cast<const unsigned short*>(base + (size_t)nb * 512) + g;
     constexpr float zero[4] = {};
     float acc[2][4] = {};
 #pragma unroll 2
@@ -486,12 +483,12 @@ __global__ void __launch_bounds__(Remote ? 128 : 384, 2)
         const int u = Remote ? ix : wp + wp / 3 + 16 * i;
         const unsigned lo = __ldg(xg + ix * 9 + 1 + t), hi = __ldg(xg + ix * 9 + 5 + t);
         const unsigned ml = all_columns(lo), mh = all_columns(hi);
-        const unsigned s = (__ldg(sc + 8 * u) >> shift) & 65535u;
-        const unsigned* p = tile + 256 * u;
-        const unsigned a = __byte_perm(conditional_word(p, ml & 65535u), conditional_word(p + 32, ml & 65535u), perm);
-        const unsigned b = __byte_perm(conditional_word(p + 64, ml >> 16), conditional_word(p + 96, ml >> 16), perm);
-        const unsigned d = __byte_perm(conditional_word(p + 128, mh & 65535u), conditional_word(p + 160, mh & 65535u), perm);
-        const unsigned e = __byte_perm(conditional_word(p + 192, mh >> 16), conditional_word(p + 224, mh >> 16), perm);
+        const unsigned s = __ldg(sc + 8 * u);
+        const unsigned* p = tile + 128 * u;
+        const unsigned a = conditional_word(p, ml & 65535u);
+        const unsigned b = conditional_word(p + 32, ml >> 16);
+        const unsigned d = conditional_word(p + 64, mh & 65535u);
+        const unsigned e = conditional_word(p + 96, mh >> 16);
         const float dx0 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const uint16_t*>(x0 + ix * 9))));
         const float dx1 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const uint16_t*>(x1 + ix * 9))));
         const float dw0 = mxmma::ue8m0_f32(s & 255u), dw1 = mxmma::ue8m0_f32(s >> 8);
@@ -567,18 +564,6 @@ __global__ void __launch_bounds__(512, 2) four_main(const uint8_t* w, const uint
     __shared__ float buf[16 * 64];
     mx_mmvq_stage<46, 1, 16, false, 16, false, true, 0, false, false, false, true>(w, x, y, 3072, rows, 864, stride, blockIdx.x * 16,
                                                                                    0, threadIdx.x, buf);
-}
-__global__ void __launch_bounds__(512, 2) four_main_396(const uint8_t* w, const uint32_t* x, float* y, int stride, int rows) {
-    __shared__ float buf[16 * 64];
-    mx_mmvq_stage<46, 1, 16, false, 16, false, true, 0, false, false, false, true, true>(w, x, y, 3072, rows, 864, stride,
-                                                                                         blockIdx.x * 16, 0, threadIdx.x, buf);
-}
-// Ready tiles may share SMs with unrelated expert work. Keep identical dot, partial sums
-// and output addressing. Input publication is ordered by the helper compute stream.
-__global__ void __launch_bounds__(256, 2) ready_tile(const uint32_t* local, const uint8_t* w, float* out, int n, int rows) {
-    __shared__ float buf[8 * 16 * 9];
-    mx_mmvq_stage<46, 1, 8, false, 16, false, true, 0, false, false, true, false>(w, local, out, 3072, rows, 864, n, blockIdx.x * 16,
-                                                                                  0, threadIdx.x, buf);
 }
 template <int W, bool V, bool FOUR = false, bool SPREAD = false>
 __global__ void __launch_bounds__((32 * W), 2)

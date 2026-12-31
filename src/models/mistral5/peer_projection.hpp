@@ -203,16 +203,15 @@ public:
             for (int j = 0; j < 96; ++j)
                 std::memcpy(out.data() + j * s, in.data() + (4 * j + 3) * s, s);
             check(cudaMemcpy(in.data(), v.w, in.size(), cudaMemcpyDeviceToHost), "ffn down source");
-            // The paired 12288-wide down matrix stores 32 outputs per tile.
-            // Retain every fourth input group, including its 32 scale bytes.
-            constexpr int tile_codes = 1024, tile_scales = 32, tile_bytes = tile_codes + tile_scales;
-            for (int r = 0; r < 96; ++r) {
-                auto* src = in.data() + r * 384 * tile_bytes;
-                auto* dst = out.data() + upbytes + r * 96 * tile_bytes;
+            // Match pair_layout exactly. Each of the 192 output tiles has 384 input
+            // groups followed by its scales. Retain the same fourth groups as the up product.
+            constexpr int codes = 512, scales = 16, bytes = codes + scales;
+            for (int r = 0; r < K / 16; ++r) {
+                const auto* src = in.data() + r * 384 * bytes;
+                auto* dst = out.data() + upbytes + r * 96 * bytes;
                 for (int j = 0; j < 96; ++j) {
-                    std::memcpy(dst + j * tile_codes, src + (4 * j + 3) * tile_codes, tile_codes);
-                    std::memcpy(dst + 96 * tile_codes + j * tile_scales, src + 384 * tile_codes + (4 * j + 3) * tile_scales,
-                                tile_scales);
+                    std::memcpy(dst + j * codes, src + (4 * j + 3) * codes, codes);
+                    std::memcpy(dst + 96 * codes + j * scales, src + 384 * codes + (4 * j + 3) * scales, scales);
                 }
             }
             core::OnDevice on(helper);

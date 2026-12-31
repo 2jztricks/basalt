@@ -69,7 +69,7 @@ struct StepArgs {
 };
 
 // Row blockIdx.y, its slice blockIdx.x of width / kSplit values (thread t its values t + kThreads k).
-template <int Width, bool pack> __device__ __forceinline__ void step(const StepArgs& a, int r, int slice) {
+template <int Width, int Reads> __device__ __forceinline__ void step(const StepArgs& a, int r, int slice) {
     // A full slice has the same number of values on every lane. Only a partial slice needs bounds tests.
     constexpr bool full = Width != 0;
     constexpr int per = full ? Width / (kSplit * kThreads) : kPer;
@@ -88,14 +88,14 @@ template <int Width, bool pack> __device__ __forceinline__ void step(const StepA
     }
     float f[2][kStreams], nrm[2][per];
 #pragma unroll
-    for (int j = 0; j < 2; ++j) {
+    for (int j = 0; j < Reads; ++j) {
 #pragma unroll
         for (int s = 0; s < kStreams; ++s)
-            f[j][s] = j < a.reads ? sigmoidf(a.read[j].logit[s]) : 0.f;
+            f[j][s] = j < Reads ? sigmoidf(a.read[j].logit[s]) : 0.f;
 #pragma unroll
         for (int k = 0; k < per; ++k)
             nrm[j][k] =
-                j < a.reads && (full || threadIdx.x + k * kThreads < n) ? a.read[j].norm[base + threadIdx.x + k * kThreads] : 0.f;
+                j < Reads && (full || threadIdx.x + k * kThreads < n) ? a.read[j].norm[base + threadIdx.x + k * kThreads] : 0.f;
     }
     bk::pdl_wait();
     float* x = a.streams + (size_t)r * kStreams * W;
@@ -120,13 +120,12 @@ template <int Width, bool pack> __device__ __forceinline__ void step(const StepA
         }
     }
     bk::pdl_launch_dependents();
-    if (a.reads == 0) return; // every block of the cluster returns here: no cluster barrier below is waited for
     float o[2][per], ss[2] = {0.f, 0.f};
 #pragma unroll
     for (int k = 0; k < per; ++k) {
         const bool in = (full || threadIdx.x + k * kThreads < n);
 #pragma unroll
-        for (int j = 0; j < 2; ++j) {
+        for (int j = 0; j < Reads; ++j) {
             float t = 0.f;
             if (in)
 #pragma unroll
@@ -163,8 +162,7 @@ template <int Width, bool pack> __device__ __forceinline__ void step(const StepA
     static_assert(Width == 3072 && sizeof(stage) == 27 * sizeof(uint4));
     const float inv[2] = {1.0f / sqrtf(tot.x / (float)W + a.eps), 1.0f / sqrtf(tot.y / (float)W + a.eps)};
 #pragma unroll
-    for (int j = 0; j < 2; ++j) {
-        if (j >= a.reads) break;
+    for (int j = 0; j < Reads; ++j) {
         const StreamRead& rd = a.read[j];
 #pragma unroll
         for (int k = 0; k < per; ++k) {
@@ -173,15 +171,13 @@ template <int Width, bool pack> __device__ __forceinline__ void step(const StepA
             const float y = o[j][k] * inv[j] * nrm[j][k];
             rd.out[(size_t)r * W + i] = y;
             if (rd.out_q) {
-                if constexpr (pack) {
+                {
                     publish(y, static_cast<Q81*>(rd.out_q) + (size_t)r * (W / 32) + base / 32, stage, i - base);
-                } else {
-                    publish(y, static_cast<Q81*>(rd.out_q) + (size_t)r * (W / 32), a.copy + (size_t)r * (W / 32), i);
                 }
             }
         }
     }
-    if constexpr (pack) {
+    {
         __syncthreads();
         if (threadIdx.x < 27) {
             auto* dst = reinterpret_cast<uint4*>(a.copy + (size_t)r * (W / 32) + base / 32);
@@ -190,9 +186,9 @@ template <int Width, bool pack> __device__ __forceinline__ void step(const StepA
     }
 }
 
-template <int Width, bool pack>
+template <int Width, int Reads>
 __global__ void __cluster_dims__(kSplit, 1, 1) __launch_bounds__(kThreads) step_kernel(const StepArgs a) {
-    step<Width, pack>(a, blockIdx.y, blockIdx.x);
+    step<Width, Reads>(a, blockIdx.y, blockIdx.x);
 }
 
 } // namespace
@@ -203,7 +199,7 @@ void publish_step(float* streams, const float* u, const float* u2, const float* 
     StepArgs a{streams, u, u2, write, retain, max_forget, eps, 3072, n, {}, static_cast<Q81*>(copy)};
     for (int j = 0; j < n; ++j)
         a.read[j] = reads[j];
-    const auto kernel = step_kernel<3072, true>;
+    const auto kernel = n == 1 ? step_kernel<3072, 1> : step_kernel<3072, 2>;
     kernels::launch_pdl(kernel, dim3(kSplit, (unsigned)rows), dim3(kThreads), 0, st, a);
     if (cudaPeekAtLastError() != cudaSuccess) basalt::throw_runtime("peer projection publish failed");
 }
