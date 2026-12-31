@@ -1,5 +1,7 @@
 # Mistral 5 Nano on two GPUs
 
+**[Automatic projection sharing and both GPU orders](calibration/)**
+
 **[Verification changes, 288.8 peak analysis and patches](verification/)**
 
 [Previous integration, before and after the other four commits](review)

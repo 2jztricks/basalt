@@ -1,0 +1,4 @@
+peer plan rows=1 plain=2560 routed=2560 dense=1 cap=2560
+peer plan rows=2 plain=2560 routed=2560 dense=1 cap=2560
+peer plan rows=3 plain=2560 routed=2560 dense=1 cap=2560
+peer plan rows=4 plain=2560 routed=2560 dense=1 cap=2560

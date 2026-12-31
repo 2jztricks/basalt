@@ -1,0 +1,10 @@
+ref: 480 tokens, 3 requests
+new: 480 tokens, 3 requests
+GREEDY IDENTICAL
+basalt mistral5: peer GPU 1: 4408 experts
+basalt mistral5: peer GPU 1: 4408 experts
+basalt mistral5: peer plan rows=1 plain=0 routed=0 dense=1 cap=2048
+basalt mistral5: peer plan rows=2 plain=0 routed=0 dense=1 cap=2048
+basalt mistral5: peer plan rows=3 plain=0 routed=0 dense=1 cap=2048
+basalt mistral5: peer plan rows=4 plain=0 routed=0 dense=1 cap=2048
+basalt mistral5: peer projections active for calibrated decode widths

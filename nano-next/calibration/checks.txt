@@ -1,0 +1,39 @@
+Projection branch, Linux Release
+d2c1d98 mistral5: compare selected peer products with the local result at startup
+stderr logging: ok
+PASS check_stderr_logging.sh
+PASS check_cu_includes.sh
+platform boundary: ok
+PASS check_platform_boundary.sh
+PASS check_file_lines.py
+PASS check_model_layering.py
+PASS check_heavy_headers.py
+batches: 11 checked, 0 name(s) to change
+PASS check_batches.py
+kernel stack frames within baseline (2343 inspected, mode: demangled)
+check_pdl_order: 3 PDL functions with loads before the wait, every one audited
+
+ninja: Entering directory `build'
+[1/2] Building CXX object CMakeFiles/mistral5_peer_plan_test.dir/src/models/mistral5/peer_plan_test.cpp.o
+[2/2] Linking CXX executable mistral5_peer_plan_test
+peer projection plan passed
+
+Integration branch, Linux Release
+41d739b mistral5: include the per-product startup guard in the integration run
+stderr logging: ok
+PASS check_stderr_logging.sh
+PASS check_cu_includes.sh
+platform boundary: ok
+PASS check_platform_boundary.sh
+PASS check_file_lines.py
+PASS check_model_layering.py
+PASS check_heavy_headers.py
+batches: 11 checked, 0 name(s) to change
+PASS check_batches.py
+kernel stack frames within baseline (2345 inspected, mode: demangled)
+check_pdl_order: 3 PDL functions with loads before the wait, every one audited
+PASS check_peer_archs.py projection objects
+PASS check_peer_archs.py with peer read objects
+PASS negative control removing peer_projection.cu produces an error
+PASS negative control removing peer_publish.cu produces an error
+PASS negative control removing peer_read.cu produces an error
