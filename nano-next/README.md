@@ -1,6 +1,6 @@
 # Mistral 5 Nano on two GPUs
 
-**[Complete implementation in upstream PR #5652](https://github.com/jesdga95/basalt/pull/5652)** · [Verification changes, results and cards](verification-update/) · [Earlier measurements against upstream](one-pr/) · [Checksums](SHA256SUMS)
+**[Complete implementation in upstream PR #5652](https://github.com/jesdga95/basalt/pull/5652)** · [Latest before/after, slot checks and reproduction](review-5652/) · [Previous verification results and cards](verification-update/) · [Earlier measurements against upstream](one-pr/) · [Checksums](SHA256SUMS)
 
 Build the PR once. Its implementation includes projection balancing, expert and CPU work, draft verification, prompt reads and prefetch. The earlier patches below are historical records. Applying them to the PR would duplicate changes.
 

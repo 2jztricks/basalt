@@ -1,0 +1,41 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: VRAM expert tier seed: 2726 of 2726 copy slots filled from the 364 experts a layer held in RAM
+basalt mistral5: peer plan rows=1 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: peer score test cols=1 n=40960 ms=0.2493 exact=1
+basalt mistral5: peer score test cols=1 n=49152 ms=0.2401 exact=1
+basalt mistral5: peer score test cols=1 n=57344 ms=0.2315 exact=1
+basalt mistral5: peer score test cols=1 n=65536 ms=0.2225 exact=1
+basalt mistral5: peer score test cols=1 n=73728 ms=0.2143 exact=1
+basalt mistral5: peer score test cols=1 n=81920 ms=0.2265 exact=1
+basalt mistral5: peer proxy cols=1 cap=131072 chosen=73728 local=0.2675 ms result=0.2143 ms
+basalt mistral5: peer score test cols=2 n=40960 ms=0.2492 exact=1
+basalt mistral5: peer score test cols=2 n=49152 ms=0.2398 exact=1
+basalt mistral5: peer score test cols=2 n=57344 ms=0.2308 exact=1
+basalt mistral5: peer score test cols=2 n=65536 ms=0.2226 exact=1
+basalt mistral5: peer score test cols=2 n=73728 ms=0.2211 exact=1
+basalt mistral5: peer score test cols=2 n=81920 ms=0.2490 exact=1
+basalt mistral5: peer proxy cols=2 cap=131072 chosen=73728 local=0.2679 ms result=0.2211 ms
+basalt mistral5: peer score test cols=3 n=40960 ms=0.2483 exact=1
+basalt mistral5: peer score test cols=3 n=49152 ms=0.2400 exact=1
+basalt mistral5: peer score test cols=3 n=57344 ms=0.2310 exact=1
+basalt mistral5: peer score test cols=3 n=65536 ms=0.2231 exact=1
+basalt mistral5: peer score test cols=3 n=73728 ms=0.2270 exact=1
+basalt mistral5: peer score test cols=3 n=81920 ms=0.2573 exact=1
+basalt mistral5: peer proxy cols=3 cap=131072 chosen=65536 local=0.2678 ms result=0.2231 ms
+basalt mistral5: peer score test cols=4 n=40960 ms=0.2483 exact=1
+basalt mistral5: peer score test cols=4 n=49152 ms=0.2402 exact=1
+basalt mistral5: peer score test cols=4 n=57344 ms=0.2316 exact=1
+basalt mistral5: peer score test cols=4 n=65536 ms=0.2289 exact=1
+basalt mistral5: peer score test cols=4 n=73728 ms=0.2440 exact=1
+basalt mistral5: peer score test cols=4 n=81920 ms=0.2684 exact=1
+basalt mistral5: peer proxy cols=4 cap=131072 chosen=65536 local=0.2679 ms result=0.2289 ms
+basalt mistral5: peer window rows=3 ms=7.035/7.168/0.000/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=5.305/5.536/0.000/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=7.024/6.728/0.000/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=6.312/6.764/0.000/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=6.570/6.669/0.000/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=5.186/5.431/0.000/0.000 plain=4608 routed=4096 dense=1

@@ -1,0 +1,16 @@
+solo: 480 tokens; 18 batch runs
+GREEDY DIFFERS: conv alone in slot 0, token 25: solo [1408, 3482, 5534, 8745, 5530] batch [53910, 8401, 1046, 1408, 3482]
+GREEDY DIFFERS: prose alone in slot 0, token 32: solo [54916, 1044, 8314, 1044, 36834] batch [7431, 1044, 27577, 1046, 80150]
+GREEDY DIFFERS: conv alone in slot 1, token 41: solo [214875, 1044, 2633, 10422, 1046] batch [6518, 15154, 75006, 89570, 12957]
+GREEDY DIFFERS: prose alone in slot 1, token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+GREEDY DIFFERS: conv together (conv@0 struct@1), token 38: solo [1819, 4405, 1044, 214875, 1044] batch [6518, 1427, 101073, 84756, 1413]
+GREEDY DIFFERS: struct together (conv@0 struct@1), token 2: solo [2731, 1376, 18567, 12933, 5574] batch [9420, 18567, 12933, 5574, 1032]
+GREEDY DIFFERS: conv together (conv@1 struct@0), token 41: solo [214875, 1044, 2633, 10422, 1046] batch [6518, 15154, 89570, 12957, 1046]
+GREEDY DIFFERS: struct together (conv@1 struct@0), token 14: solo [22374, 9566, 3223, 1460, 1770] batch [3643, 70729, 119826, 1046, 22374]
+GREEDY DIFFERS: conv together (conv@0 prose@1), token 28: solo [8745, 5530, 12003, 1046, 80727] batch [8401, 1046, 1427, 101073, 64009]
+GREEDY DIFFERS: prose together (conv@0 prose@1), token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+GREEDY DIFFERS: conv together (conv@1 prose@0), token 28: solo [8745, 5530, 12003, 1046, 80727] batch [8401, 1046, 1427, 101073, 64009]
+GREEDY DIFFERS: prose together (conv@1 prose@0), token 154: solo [97165, 1044, 43414, 1046, 161085] batch [43414, 1044, 97165, 1046, 161085]
+GREEDY DIFFERS: prose together (struct@0 prose@1), token 2: solo [9420, 14852, 1724, 1351, 33329] batch [2731, 1376, 14852, 1376, 1327]
+GREEDY DIFFERS: prose together (struct@1 prose@0), token 34: solo [8314, 1044, 36834, 1044, 27577] batch [17516, 1044, 8401, 1044, 70796]
+14 of 18 batch runs differ from solo

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 18097
+  },
+  "models": [
+    {
+      "model": "PACK.basalt",
+      "alias": "breadchonk-v4",
+      "gpu": "0,1",
+      "vision": "dynamic",
+      "max-context": 1048576,
+      "kv": "int8",
+      "spec": 4,
+      "vram-reserve-mib": 512,
+      "ram-reserve-mib": 8192,
+      "pool-workers": 11,
+      "idle-unload": 1800,
+      "reasoning-effort": "low",
+      "temperature": 0,
+      "gpu-mode": "peer",
+      "peer-reserve-mib": 1280,
+      "max-running": 2,
+      "answer-room": 0,
+      "kv-pool": true,
+      "fit-max-tokens": true,
+      "prompt-cache": 6,
+      "checkpoint-pool-mib": 2048,
+      "conversation-cache-mib": 4096,
+      "conversation-cache-slots": 12,
+      "conversation-cache-min-free-mib": 8192,
+      "conversation-cache-min-tokens": 512,
+      "conversation-cache-eviction": "value",
+      "conversation-cache-disk-mib": 32768,
+      "conversation-cache-disk-min-tokens": 512,
+      "conversation-cache-disk-queue-mib": 8192,
+      "conversation-cache-dir": "EMPTY-RESTORE-DIRECTORY"
+    }
+  ]
+}

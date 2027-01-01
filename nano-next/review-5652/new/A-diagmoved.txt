@@ -1,0 +1,5 @@
+company pass: 48 windows compared, 48 differ, first differing window: round 0 session 0:window 0
+control pass (company again): 48 windows compared, 48 differ, first differing window: round 0 session 0:window 0
+staged pass: not run (the sessions have no split pipeline)
+batch check: 48 windows compared, 48 differ, 48 not repeatable alone, 0 differ in the staged pass, 0 differ in the overlapped pass, 48 differ in the control pass: FAILED
+basalt mistral5: TIER final: 124889 lookups: 47.3% VRAM, 45.4% second card, 0.0% bus copy, 7.3% CPU (file 0.0%); promoted 2118, dropped 0, bus 50%/50%, home claims 0, peer moves 934, peer up 0

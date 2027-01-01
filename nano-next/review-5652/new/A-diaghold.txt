@@ -1,0 +1,8 @@
+company pass: 48 windows compared, 0 differ, first differing window: none
+control pass (company again): 48 windows compared, 0 differ, first differing window: none
+staged pass: not run (the sessions have no split pipeline)
+batch check: 48 windows compared, 0 differ, 0 not repeatable alone, 0 differ in the staged pass, 0 differ in the overlapped pass, 0 differ in the control pass: PASSED
+session copy current source to slot 1: 8 rows identical
+session copy advanced source to slot 1: 8 rows identical
+session copy check: 2 copies, 16 greedy/logit/native-logprob rows identical, max |d_logprob|=0: PASSED
+basalt mistral5: TIER final: 143274 lookups: 17.2% VRAM, 44.6% second card, 0.0% bus copy, 38.2% CPU (file 0.0%); promoted 0, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0

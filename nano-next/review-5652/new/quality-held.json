@@ -1,0 +1,995 @@
+{
+  "test": "held",
+  "rows": 176,
+  "vocab": 262144,
+  "checks": [
+    {
+      "pair": [
+        "A1",
+        "B1"
+      ],
+      "same_placement_counts": true,
+      "exact_continuations": 11,
+      "mismatches": [],
+      "rows": 176,
+      "changed": 0,
+      "top1_matches": 176,
+      "mean_kl_nats": 0.0,
+      "max_kl_nats": 0.0,
+      "mean_tv": 0.0
+    },
+    {
+      "pair": [
+        "A1",
+        "B2"
+      ],
+      "same_placement_counts": true,
+      "exact_continuations": 11,
+      "mismatches": [],
+      "rows": 176,
+      "changed": 0,
+      "top1_matches": 176,
+      "mean_kl_nats": 0.0,
+      "max_kl_nats": 0.0,
+      "mean_tv": 0.0
+    },
+    {
+      "pair": [
+        "B1",
+        "B2"
+      ],
+      "same_placement_counts": true,
+      "exact_continuations": 11,
+      "mismatches": [],
+      "rows": 176,
+      "changed": 0,
+      "top1_matches": 176,
+      "mean_kl_nats": 0.0,
+      "max_kl_nats": 0.0,
+      "mean_tv": 0.0
+    },
+    {
+      "pair": [
+        "A1",
+        "A2"
+      ],
+      "same_placement_counts": true,
+      "exact_continuations": 11,
+      "mismatches": [],
+      "rows": 176,
+      "changed": 0,
+      "top1_matches": 176,
+      "mean_kl_nats": 0.0,
+      "max_kl_nats": 0.0,
+      "mean_tv": 0.0
+    }
+  ],
+  "runs": [
+    {
+      "leg": "A1",
+      "placement": {
+        "primary": 2581,
+        "peer": 4292,
+        "ram_mib": 33739
+      },
+      "ids": 5832,
+      "score_sha256": "d4086ebfbbe1a06c0c0f5ae64e451babb52ecba54452021e12232931e33f5bd3",
+      "free": [
+        {
+          "case": "conv",
+          "prompt": 39,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 323,
+          "offered": 512,
+          "reused": 0,
+          "windows": 378,
+          "sha256": "b0f9f64bcce97ad1adcf1f32b623b1427a8948a986e0da8a28b155ee6e314512",
+          "mtp_windows": 292,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "struct",
+          "prompt": 97,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 576,
+          "offered": 592,
+          "reused": 0,
+          "windows": 124,
+          "sha256": "5ee1368c1963f978cf81b5a6c974305f2005eb11ac41ed25af0b285db37d3cfe",
+          "mtp_windows": 88,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose",
+          "prompt": 22,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 291,
+          "offered": 500,
+          "reused": 0,
+          "windows": 410,
+          "sha256": "9672e80a0241e4825beb54f1d28b14281b32add6913448598bcc7d38d28f1dc1",
+          "mtp_windows": 374,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2045",
+          "prompt": 2045,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 49,
+          "offered": 76,
+          "reused": 0,
+          "windows": 47,
+          "sha256": "a5fcf95d6d42e0a651c748b6c97503819449a4d286959b62aa9106b3ca7f2479",
+          "mtp_windows": 46,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2047",
+          "prompt": 2047,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 51,
+          "offered": 72,
+          "reused": 0,
+          "windows": 45,
+          "sha256": "050f56edb5af3c6b3d113439e04b2437f23d7ae914e5840269589d8a9ec1e921",
+          "mtp_windows": 42,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2048",
+          "prompt": 2048,
+          "tokens": 76,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 45,
+          "offered": 55,
+          "reused": 0,
+          "windows": 32,
+          "sha256": "af8a82d714e42120f14cae0818f141412b9bc14b47d9509ed5045ba84fabf4f8",
+          "mtp_windows": 28,
+          "mtp_widths": [
+            2,
+            3
+          ]
+        },
+        {
+          "case": "2049",
+          "prompt": 2049,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 52,
+          "offered": 73,
+          "reused": 0,
+          "windows": 45,
+          "sha256": "e672436a4e11eac092ccdfc36a347231957515a1a7ad47bd1750ef1a1c7d44d3",
+          "mtp_windows": 43,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "4107",
+          "prompt": 4107,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 52,
+          "offered": 72,
+          "reused": 0,
+          "windows": 45,
+          "sha256": "5b55eb063565e4ce5939f4a1235803fa3535e75773283e2e5c3498e14a65fa68",
+          "mtp_windows": 42,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-13841",
+          "prompt": 39,
+          "tokens": 1172,
+          "seed": 13841,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 509,
+          "offered": 750,
+          "reused": 0,
+          "windows": 664,
+          "sha256": "3a7bcfcf89de2e6da811a5b71c4014dd4c0cbfcb7e740d09454b64e16c1df522",
+          "mtp_windows": 548,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-15227",
+          "prompt": 39,
+          "tokens": 1159,
+          "seed": 15227,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 503,
+          "offered": 734,
+          "reused": 38,
+          "windows": 657,
+          "sha256": "135e036325da5bde43359464da452189213de5e56fc45b4d7e481a6f4813b2fc",
+          "mtp_windows": 516,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose-15569",
+          "prompt": 22,
+          "tokens": 941,
+          "seed": 15569,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 379,
+          "offered": 635,
+          "reused": 0,
+          "windows": 563,
+          "sha256": "e54a7e855e36f85564bd34cc054f557496de174e242b25d8e32655dd1c1c293b",
+          "mtp_windows": 485,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "leg": "B1",
+      "placement": {
+        "primary": 2581,
+        "peer": 4292,
+        "ram_mib": 33739
+      },
+      "ids": 5832,
+      "score_sha256": "d4086ebfbbe1a06c0c0f5ae64e451babb52ecba54452021e12232931e33f5bd3",
+      "free": [
+        {
+          "case": "conv",
+          "prompt": 39,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 370,
+          "offered": 722,
+          "reused": 0,
+          "windows": 331,
+          "sha256": "b0f9f64bcce97ad1adcf1f32b623b1427a8948a986e0da8a28b155ee6e314512",
+          "mtp_windows": 317,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "struct",
+          "prompt": 97,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 594,
+          "offered": 661,
+          "reused": 0,
+          "windows": 106,
+          "sha256": "5ee1368c1963f978cf81b5a6c974305f2005eb11ac41ed25af0b285db37d3cfe",
+          "mtp_windows": 73,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose",
+          "prompt": 22,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 321,
+          "offered": 672,
+          "reused": 0,
+          "windows": 380,
+          "sha256": "9672e80a0241e4825beb54f1d28b14281b32add6913448598bcc7d38d28f1dc1",
+          "mtp_windows": 376,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2045",
+          "prompt": 2045,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 53,
+          "offered": 92,
+          "reused": 0,
+          "windows": 43,
+          "sha256": "a5fcf95d6d42e0a651c748b6c97503819449a4d286959b62aa9106b3ca7f2479",
+          "mtp_windows": 42,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2047",
+          "prompt": 2047,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 57,
+          "offered": 90,
+          "reused": 0,
+          "windows": 42,
+          "sha256": "050f56edb5af3c6b3d113439e04b2437f23d7ae914e5840269589d8a9ec1e921",
+          "mtp_windows": 40,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2048",
+          "prompt": 2048,
+          "tokens": 76,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 49,
+          "offered": 69,
+          "reused": 0,
+          "windows": 28,
+          "sha256": "af8a82d714e42120f14cae0818f141412b9bc14b47d9509ed5045ba84fabf4f8",
+          "mtp_windows": 23,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2049",
+          "prompt": 2049,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 57,
+          "offered": 91,
+          "reused": 0,
+          "windows": 40,
+          "sha256": "e672436a4e11eac092ccdfc36a347231957515a1a7ad47bd1750ef1a1c7d44d3",
+          "mtp_windows": 38,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "4107",
+          "prompt": 4107,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 58,
+          "offered": 92,
+          "reused": 0,
+          "windows": 39,
+          "sha256": "5b55eb063565e4ce5939f4a1235803fa3535e75773283e2e5c3498e14a65fa68",
+          "mtp_windows": 37,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-13841",
+          "prompt": 39,
+          "tokens": 1172,
+          "seed": 13841,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 594,
+          "offered": 1239,
+          "reused": 0,
+          "windows": 578,
+          "sha256": "3a7bcfcf89de2e6da811a5b71c4014dd4c0cbfcb7e740d09454b64e16c1df522",
+          "mtp_windows": 575,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-15227",
+          "prompt": 39,
+          "tokens": 1159,
+          "seed": 15227,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 594,
+          "offered": 1144,
+          "reused": 38,
+          "windows": 566,
+          "sha256": "135e036325da5bde43359464da452189213de5e56fc45b4d7e481a6f4813b2fc",
+          "mtp_windows": 560,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose-15569",
+          "prompt": 22,
+          "tokens": 941,
+          "seed": 15569,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 421,
+          "offered": 900,
+          "reused": 0,
+          "windows": 521,
+          "sha256": "e54a7e855e36f85564bd34cc054f557496de174e242b25d8e32655dd1c1c293b",
+          "mtp_windows": 514,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "leg": "B2",
+      "placement": {
+        "primary": 2581,
+        "peer": 4292,
+        "ram_mib": 33739
+      },
+      "ids": 5832,
+      "score_sha256": "d4086ebfbbe1a06c0c0f5ae64e451babb52ecba54452021e12232931e33f5bd3",
+      "free": [
+        {
+          "case": "conv",
+          "prompt": 39,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 370,
+          "offered": 722,
+          "reused": 0,
+          "windows": 331,
+          "sha256": "b0f9f64bcce97ad1adcf1f32b623b1427a8948a986e0da8a28b155ee6e314512",
+          "mtp_windows": 317,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "struct",
+          "prompt": 97,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 594,
+          "offered": 661,
+          "reused": 0,
+          "windows": 106,
+          "sha256": "5ee1368c1963f978cf81b5a6c974305f2005eb11ac41ed25af0b285db37d3cfe",
+          "mtp_windows": 73,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose",
+          "prompt": 22,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 321,
+          "offered": 672,
+          "reused": 0,
+          "windows": 380,
+          "sha256": "9672e80a0241e4825beb54f1d28b14281b32add6913448598bcc7d38d28f1dc1",
+          "mtp_windows": 376,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2045",
+          "prompt": 2045,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 53,
+          "offered": 92,
+          "reused": 0,
+          "windows": 43,
+          "sha256": "a5fcf95d6d42e0a651c748b6c97503819449a4d286959b62aa9106b3ca7f2479",
+          "mtp_windows": 42,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2047",
+          "prompt": 2047,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 57,
+          "offered": 90,
+          "reused": 0,
+          "windows": 42,
+          "sha256": "050f56edb5af3c6b3d113439e04b2437f23d7ae914e5840269589d8a9ec1e921",
+          "mtp_windows": 40,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2048",
+          "prompt": 2048,
+          "tokens": 76,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 49,
+          "offered": 69,
+          "reused": 0,
+          "windows": 28,
+          "sha256": "af8a82d714e42120f14cae0818f141412b9bc14b47d9509ed5045ba84fabf4f8",
+          "mtp_windows": 23,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2049",
+          "prompt": 2049,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 57,
+          "offered": 91,
+          "reused": 0,
+          "windows": 40,
+          "sha256": "e672436a4e11eac092ccdfc36a347231957515a1a7ad47bd1750ef1a1c7d44d3",
+          "mtp_windows": 38,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "4107",
+          "prompt": 4107,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 58,
+          "offered": 92,
+          "reused": 0,
+          "windows": 39,
+          "sha256": "5b55eb063565e4ce5939f4a1235803fa3535e75773283e2e5c3498e14a65fa68",
+          "mtp_windows": 37,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-13841",
+          "prompt": 39,
+          "tokens": 1172,
+          "seed": 13841,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 594,
+          "offered": 1239,
+          "reused": 0,
+          "windows": 578,
+          "sha256": "3a7bcfcf89de2e6da811a5b71c4014dd4c0cbfcb7e740d09454b64e16c1df522",
+          "mtp_windows": 575,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-15227",
+          "prompt": 39,
+          "tokens": 1159,
+          "seed": 15227,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 594,
+          "offered": 1144,
+          "reused": 38,
+          "windows": 566,
+          "sha256": "135e036325da5bde43359464da452189213de5e56fc45b4d7e481a6f4813b2fc",
+          "mtp_windows": 560,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose-15569",
+          "prompt": 22,
+          "tokens": 941,
+          "seed": 15569,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 421,
+          "offered": 900,
+          "reused": 0,
+          "windows": 521,
+          "sha256": "e54a7e855e36f85564bd34cc054f557496de174e242b25d8e32655dd1c1c293b",
+          "mtp_windows": 514,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    },
+    {
+      "leg": "A2",
+      "placement": {
+        "primary": 2581,
+        "peer": 4292,
+        "ram_mib": 33739
+      },
+      "ids": 5832,
+      "score_sha256": "d4086ebfbbe1a06c0c0f5ae64e451babb52ecba54452021e12232931e33f5bd3",
+      "free": [
+        {
+          "case": "conv",
+          "prompt": 39,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 323,
+          "offered": 512,
+          "reused": 0,
+          "windows": 378,
+          "sha256": "b0f9f64bcce97ad1adcf1f32b623b1427a8948a986e0da8a28b155ee6e314512",
+          "mtp_windows": 292,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "struct",
+          "prompt": 97,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 576,
+          "offered": 592,
+          "reused": 0,
+          "windows": 124,
+          "sha256": "5ee1368c1963f978cf81b5a6c974305f2005eb11ac41ed25af0b285db37d3cfe",
+          "mtp_windows": 88,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose",
+          "prompt": 22,
+          "tokens": 700,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 291,
+          "offered": 500,
+          "reused": 0,
+          "windows": 410,
+          "sha256": "9672e80a0241e4825beb54f1d28b14281b32add6913448598bcc7d38d28f1dc1",
+          "mtp_windows": 374,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2045",
+          "prompt": 2045,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 49,
+          "offered": 76,
+          "reused": 0,
+          "windows": 47,
+          "sha256": "a5fcf95d6d42e0a651c748b6c97503819449a4d286959b62aa9106b3ca7f2479",
+          "mtp_windows": 46,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2047",
+          "prompt": 2047,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 51,
+          "offered": 72,
+          "reused": 0,
+          "windows": 45,
+          "sha256": "050f56edb5af3c6b3d113439e04b2437f23d7ae914e5840269589d8a9ec1e921",
+          "mtp_windows": 42,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "2048",
+          "prompt": 2048,
+          "tokens": 76,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 45,
+          "offered": 55,
+          "reused": 0,
+          "windows": 32,
+          "sha256": "af8a82d714e42120f14cae0818f141412b9bc14b47d9509ed5045ba84fabf4f8",
+          "mtp_windows": 28,
+          "mtp_widths": [
+            2,
+            3
+          ]
+        },
+        {
+          "case": "2049",
+          "prompt": 2049,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 52,
+          "offered": 73,
+          "reused": 0,
+          "windows": 45,
+          "sha256": "e672436a4e11eac092ccdfc36a347231957515a1a7ad47bd1750ef1a1c7d44d3",
+          "mtp_windows": 43,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "4107",
+          "prompt": 4107,
+          "tokens": 96,
+          "seed": 0,
+          "temperature": 0,
+          "width": 0,
+          "finish": "length",
+          "accepted": 52,
+          "offered": 72,
+          "reused": 0,
+          "windows": 45,
+          "sha256": "5b55eb063565e4ce5939f4a1235803fa3535e75773283e2e5c3498e14a65fa68",
+          "mtp_windows": 42,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-13841",
+          "prompt": 39,
+          "tokens": 1172,
+          "seed": 13841,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 510,
+          "offered": 752,
+          "reused": 0,
+          "windows": 663,
+          "sha256": "3a7bcfcf89de2e6da811a5b71c4014dd4c0cbfcb7e740d09454b64e16c1df522",
+          "mtp_windows": 548,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "conv-15227",
+          "prompt": 39,
+          "tokens": 1159,
+          "seed": 15227,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 498,
+          "offered": 728,
+          "reused": 38,
+          "windows": 662,
+          "sha256": "135e036325da5bde43359464da452189213de5e56fc45b4d7e481a6f4813b2fc",
+          "mtp_windows": 507,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        },
+        {
+          "case": "prose-15569",
+          "prompt": 22,
+          "tokens": 941,
+          "seed": 15569,
+          "temperature": 0.6,
+          "width": 0,
+          "finish": "stop",
+          "accepted": 379,
+          "offered": 634,
+          "reused": 0,
+          "windows": 563,
+          "sha256": "e54a7e855e36f85564bd34cc054f557496de174e242b25d8e32655dd1c1c293b",
+          "mtp_windows": 483,
+          "mtp_widths": [
+            2,
+            3,
+            4
+          ]
+        }
+      ]
+    }
+  ]
+}

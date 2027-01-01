@@ -1,0 +1,15 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: VRAM expert tier 8.03 GiB, 89 of 512 experts per layer (17%); CPU pool 11 workers
+basalt mistral5: VRAM expert tier copies by layer (the model's weights): 122 122 122 109 117 112 86 84 94 71 76 71 79 74 86 63 84 69 91 86 81 63 69 69 71 71 84 91 164
+basalt mistral5: RAM expert tier 32.9 GiB (364 of 512 experts per layer) loaded in 8.3 s
+basalt mistral5: VRAM expert tier seed: 2581 of 2581 copy slots filled from the 364 experts a layer held in RAM
+basalt mistral5: experts: the card's from its tables, the others through the doorbell (11 pool workers, beside the second card's)
+basalt mistral5: peer plan rows=1 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: prompt path: no routed reads (a second card holds experts), every read copies all off-card experts in
+basalt mistral5: TIER final: 1633129 lookups: 25.8% VRAM, 35.5% second card, 0.0% bus copy, 38.7% CPU (file 0.0%); promoted 0, dropped 0, bus 50%/50%, home claims 0, peer moves 0, peer up 0
+basalt mistral5: TIER final: the CPU pool's batches: 2136117 MB in 23969.4 ms, 89.1 GB/s
+basalt mistral5: TIER final: host wait for peer GPU 1 stream: 367.3 ms

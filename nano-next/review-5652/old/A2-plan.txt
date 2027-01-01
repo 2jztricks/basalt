@@ -1,0 +1,2 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: VRAM expert tier seed: 2755 of 2755 copy slots filled from the 364 experts a layer held in RAM

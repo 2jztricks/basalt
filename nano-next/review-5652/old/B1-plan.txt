@@ -1,0 +1,13 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: VRAM expert tier seed: 2726 of 2726 copy slots filled from the 364 experts a layer held in RAM
+basalt mistral5: peer plan rows=1 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=3584 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer projections active for calibrated decode widths
+basalt mistral5: peer window rows=3 ms=6.763/7.046/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=5.688/5.712/0.000 plain=4608 routed=3584 dense=1
+basalt mistral5: peer window rows=4 ms=6.835/7.074/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=3 ms=6.529/6.593/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=4 ms=6.195/6.322/0.000 plain=4608 routed=4096 dense=1
+basalt mistral5: peer window rows=2 ms=5.603/5.942/0.000 plain=4608 routed=3584 dense=1

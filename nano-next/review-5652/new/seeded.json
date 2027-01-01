@@ -1,0 +1,43 @@
+{
+  "A": {
+    "requests": 32,
+    "tokens": 35195,
+    "seconds": 152.747,
+    "aggregate": 230.414,
+    "median": 230.75,
+    "peak": 241.8,
+    "window_ms": 8.5286,
+    "tokens_per_window": 1.9651,
+    "accepted": 54.147,
+    "accept": 17273,
+    "proposed": 31900,
+    "windows": 17910,
+    "over290": 0
+  },
+  "B": {
+    "requests": 32,
+    "tokens": 36117,
+    "seconds": 123.1678,
+    "aggregate": 293.234,
+    "median": 294.35,
+    "peak": 311.1,
+    "window_ms": 6.9465,
+    "tokens_per_window": 2.0369,
+    "accepted": 49.519,
+    "accept": 18384,
+    "proposed": 37125,
+    "windows": 17731,
+    "over290": 22
+  },
+  "matches": 0,
+  "rate_delta": 27.264,
+  "speed95": [
+    290.249,
+    296.15
+  ],
+  "gain95": [
+    25.519,
+    29.09
+  ],
+  "over300": 5
+}

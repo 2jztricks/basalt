@@ -1,0 +1,17 @@
+solo: 480 tokens; 18 batch runs
+GREEDY DIFFERS: conv alone in slot 0, token 43: solo [89570, 12957, 1046, 1427, 101073] batch [75006, 89570, 12957, 1427, 101073]
+GREEDY DIFFERS: struct alone in slot 0, token 2: solo [2731, 1376, 18567, 12933, 5574] batch [9420, 18567, 12933, 5574, 1032]
+GREEDY DIFFERS: prose alone in slot 0, token 41: solo [8048, 15248, 1044, 23425, 1044] batch [1044, 8314, 1044, 36834, 1044]
+GREEDY DIFFERS: conv alone in slot 1, token 38: solo [1819, 4405, 1044, 6518, 15154] batch [6518, 1427, 101073, 84756, 12957]
+GREEDY DIFFERS: prose alone in slot 1, token 2: solo [2731, 1376, 14852, 1376, 1327] batch [9420, 14852, 1724, 1351, 33329]
+GREEDY DIFFERS: conv together (conv@0 struct@1), token 38: solo [1819, 4405, 1044, 6518, 15154] batch [6518, 1427, 101073, 84756, 1413]
+GREEDY DIFFERS: struct together (conv@0 struct@1), token 14: solo [22374, 9566, 3223, 1460, 1770] batch [3643, 70729, 119826, 1046, 22374]
+GREEDY DIFFERS: conv together (conv@1 struct@0), token 28: solo [8745, 5530, 12003, 1046, 80727] batch [8401, 1046, 1427, 101073, 64009]
+GREEDY DIFFERS: struct together (conv@1 struct@0), token 14: solo [22374, 9566, 3223, 1460, 1770] batch [3643, 70729, 119826, 1046, 22374]
+GREEDY DIFFERS: conv together (conv@0 prose@1), token 81: solo [1044, 9846, 80879, 5325, 174789] batch [1046, 13348, 1321, 6518, 4091]
+GREEDY DIFFERS: prose together (conv@0 prose@1), token 41: solo [8048, 15248, 1044, 23425, 1044] batch [1044, 8314, 1044, 36834, 1044]
+GREEDY DIFFERS: conv together (conv@1 prose@0), token 41: solo [6518, 15154, 89570, 12957, 1046] batch [214875, 1044, 2633, 10422, 1046]
+GREEDY DIFFERS: prose together (conv@1 prose@0), token 2: solo [2731, 1376, 14852, 1376, 1327] batch [9420, 14852, 1724, 1351, 33329]
+GREEDY DIFFERS: prose together (struct@0 prose@1), token 98: solo [2093, 12218, 38666, 1834, 218388] batch [9420, 12218, 1327, 106056, 1044]
+GREEDY DIFFERS: prose together (struct@1 prose@0), token 2: solo [2731, 1376, 14852, 1376, 1327] batch [9420, 14852, 1724, 1351, 33329]
+15 of 18 batch runs differ from solo

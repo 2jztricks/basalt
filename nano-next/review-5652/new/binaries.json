@@ -1,0 +1,22 @@
+[
+  {
+    "arm": "A",
+    "commit": "5ef5ffc6ffc6e995b01bf9cbd7e6fc84ebad571d",
+    "sha256": {
+      "basalt": "bda63053daac72281f29a4b2bc7252d0f795b84fe4d5aff892b0ac0b50429960",
+      "basalt-bench": "816503e763ec9b59695bb42778d849003619d1263ae047eb24a3d8479d84a7b1",
+      "basalt-device": "189bc78ffb78a3532ff377fcb136eb756a64908e1b73551a769831ccd3af17d9",
+      "basalt-vision": "ca5114137b43b727cdb8be783f7b64523b3307e2ec24d0bc029a47ecfcebcefb"
+    }
+  },
+  {
+    "arm": "B",
+    "commit": "90b814de608abacc505804e3db03b34d5a856c1a",
+    "sha256": {
+      "basalt": "6c761477773cad8514a4100ab18989ae52644ed0a2d8a597acfa6f1590245fac",
+      "basalt-bench": "f1a7bbd8d3294e01b910e8062f7f7e528e4a61cd4ac9dec82acd6c105cf7be2d",
+      "basalt-device": "189bc78ffb78a3532ff377fcb136eb756a64908e1b73551a769831ccd3af17d9",
+      "basalt-vision": "ca5114137b43b727cdb8be783f7b64523b3307e2ec24d0bc029a47ecfcebcefb"
+    }
+  }
+]

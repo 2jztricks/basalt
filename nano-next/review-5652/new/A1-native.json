@@ -1,0 +1,40 @@
+[
+  {
+    "run": 1,
+    "result": {
+      "model": "breadchonk-v4",
+      "gpu": "RTX 5080 + RTX 5060 Ti",
+      "cpu": "AMD Ryzen 9 7950X3D  /  125 GB RAM",
+      "build": "v0.12.0 · 5ef5ffc6ff",
+      "rows": {
+        "conv": {
+          "tps": 205,
+          "n": 1138,
+          "acc": 53.44325897187197,
+          "len": 1.938671209540034,
+          "est": false
+        },
+        "struct": {
+          "tps": 788.3,
+          "n": 6740,
+          "acc": 97.19347757917842,
+          "len": 12.45841035120148,
+          "est": false
+        },
+        "prose": {
+          "tps": 196.1,
+          "n": 915,
+          "acc": 50.13333333333333,
+          "len": 1.6975881261595547,
+          "est": false
+        },
+        "prefill": {
+          "tps": 3159.1,
+          "n": 14030,
+          "est": false
+        }
+      },
+      "at": 1798797371124
+    }
+  }
+]

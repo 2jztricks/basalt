@@ -1,0 +1,7 @@
+arm,test,identical,compared
+A,slotheld,18,18
+A,slothold,18,18
+A,slotmoved,3,18
+B,slotheld,18,18
+B,slothold,18,18
+B,slotmoved,2,18
