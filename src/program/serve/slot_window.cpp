@@ -114,8 +114,8 @@ void Runtime::slot_window_begin(int b, SlotWin& w, int limit) {
             const int k = sl.sfx->propose(lookup - 1, sl.sbuf.data());
             w.match = sl.sfx->last_match();
             const bool allow_override = lone_round && w.match >= basalt::spec::SuffixDrafter::LONG_ORDER && (is_tree || sl.n_dr == 0 || sl.dprob[0] < 0.85f);
-            const bool guard_lookup = basalt::spec::SuffixDrafter::lookup_needs_guard(
-                !greedy, sp.draw_drafts, sl.dr_drawn.has_value(), sl.dr_drawn.value_or(true));
+            const bool guard_lookup = sl.sfx->guard_lookup_match(
+                sampled_req, sp.draw_drafts, sl.dr_drawn, s.sampled_lookup_requires_copy(), (size_t) sl.produced);
             if (k > 0 && basalt::spec::SuffixDrafter::lookup_adopt_allowed(
                              sl.n_dr, sl.sbuf[0], sl.n_dr > 0 ? sl.dr[0] : -1, allow_override, guard_lookup)) {
                 const bool parts = greedy && is_tree && !std::equal(sl.sbuf.begin(), sl.sbuf.begin() + std::min(k, sl.n_dr), sl.dr);

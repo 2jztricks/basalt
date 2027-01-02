@@ -255,6 +255,7 @@ public:
     bool window_cold() const override { return window_cold_; }
     double window_capture_ms() const override { return capture_ms_; }
     double off_card_expert_share() const override;
+    bool sampled_lookup_requires_copy() const override { return m_.stripe != nullptr; }
     double short_row_cost() const override { return m_.stripe ? 0.10 : 0.; }
     double long_row_cost() const override { return m_.stripe ? 0.225 : 0.; }
     // a short prompt reads as windows of kRows rows beside other requests (the rows of a session window)
