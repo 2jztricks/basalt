@@ -174,7 +174,7 @@ void Session::gdp(Work& w, const BlockWeights& b, int rows, bool window, bool xq
     const float* remote = nullptr;
     int remote_n = 0;
     if (m_.stripe && window && !batch && !w.prompt_rows(rows) && rows >= 1 && rows <= 4 && xq && layer_split_) {
-        remote = m_.stripe->product(b.gdp.in, w.xq, w.proj, rows, stream_, w.xa, b.gdp.ab.w, ab, remote_n);
+        remote = m_.stripe->product(b.gdp.in, w.xq, w.proj, rows, stream_, w.xa, b.gdp.ab.w, ab, remote_n, !w.prompt && b.moe.layer >= 0);
         bk::pdl_state().plain = 1;
     } else if (w.prompt_rows(rows)) {
         prompt_->gdp_input(b.gdp, reinterpret_cast<const uint16_t*>(w.xa), rows, w.proj, ab, lab, stream_);

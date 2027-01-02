@@ -121,6 +121,8 @@ struct ExpertTierSpec {
     /// from RAM. False: only the experts no card homes are in RAM, and the copy slots past them stay empty. Needs
     /// per-expert layers; such a tier opens no extra slots beside the prompt workspaces (they could not be filled).
     bool lead_copies = false;
+    /// Keep a private RAM source for each movable peer home when the full uniform tier fits.
+    bool retain_peer_homes = false;
     /// Bytes of each segment the base arena of copies is mapped in, so a prompt or the caches can borrow part of it
     /// (ExpertTier::lend) and the rest keep their experts; 0: one allocation, which only lend_all gives up.
     uint64_t lend_segment = 0;

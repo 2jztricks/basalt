@@ -75,6 +75,8 @@ ExpertTier::~ExpertTier() {
         if (ram_[l] == nullptr) continue;
         if (l < ram_pins_.size()) core::unpin_ram(ram_[l], ram_pins_[l]);
     }
+    if (retained_ram_.data()) core::unpin_ram(retained_ram_.data(), retained_pin_);
+    retained_ram_.reset();
     ram_allocations_.clear();
     (void) core::vmm::release_range(ram_range_, ram_range_bytes_);
     if (shared_held_) {   // after the unpins above: the registrations name the shared mapping
@@ -668,6 +670,14 @@ bool ExpertTier::finish_open(OpenProbe& p, core::policy::Homes homes, int ram_sl
             kernels::cpu::start_pool_workers(s_.pool_workers, s_.pool_affinity_given, affinity), affinity);
 
     if (!load_ram(reads, err)) return false;
+    // Keep the normal placement, including the swap place, even if the optional pin later fails.
+    if (s_.retain_peer_homes && !p.unified && !ram_given && ram_cap >= n_expert_ && !shared_held_ && !lead_on_ &&
+        !p.any_per_expert && !peer_compact_ && !frozen() && s_.diag_tier_pin_layers < 0 &&
+        s_.diag_tier_vram < 0 && !s_.shared_pool && !split_stage() && peers_.size() == 1 &&
+        !homes_.file && !homes_.main && homes_.peer > 0 && homes_.ram > 0 &&
+        cover_ == homes_.ram && homes_.peer + homes_.ram == n_expert_) {
+        if (const uint64_t total = plan_retained(p.avail_ram_room)) update_est_ram(total);
+    }
     // Only on a card with memory of its own, where the cap leaves slots beside the homes. Without the staging the homes
     // serve alone.
     if (s_.copies_from_file && homes_.file > 0 && homes_.main > 0 && peers_.empty() && !p.unified && !direct_vram_ssd_ &&
@@ -842,7 +852,7 @@ std::vector<ExpertTier::CardSlots> ExpertTier::slots_by_card() const {
 
 uint64_t ExpertTier::ram_bytes() const {
     if (ram_.empty() || cover_ <= 0) return 0;
-    uint64_t n = 0;
+    uint64_t n = retained_host_bytes();
     for (int l = 0; l < n_layers_; ++l) n += ram_span(l);
     return n;
 }

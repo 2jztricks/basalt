@@ -70,6 +70,18 @@ void unit_tests() {
         check(k == 3 && d.propose(3, now) == 3 && std::equal(now, now + 3, ahead) && now[0] == 110 && d.last_match() == match && match == 7,
               "the copy keeps its place and its length across a rename, and looking ahead agrees");
         const std::initializer_list<int32_t> renamed{100, 101, 102, 103, 9, 104, 105, 106, 107, 9, 108, 109, 110, 111, 112};
+        auto longer = src;
+        longer.insert(longer.end(), {116, 117, 118, 119});
+        SuffixDrafter copied;
+        copied.sync(longer.data(), longer.size());
+        for (const int32_t t : renamed) {
+            copied.append(t);
+            int32_t token;
+            copied.propose(1, &token);
+        }
+        check(copied.last_match() >= SuffixDrafter::LONG_ORDER &&
+                  !copied.guard_lookup_match(true, false, {}, true, renamed.size()),
+              "a prompt copy can keep its cursor through a learned rename");
         auto refused = after(renamed), refused_and_on = after(renamed);
         check(agrees(refused, {7}) && agrees(refused_and_on, {7, 8, 113}), "looking ahead agrees where the reply keeps the old name");
         auto learned = after({100, 101, 102, 103});
@@ -719,6 +731,89 @@ void unit_tests() {
         int32_t out[4] = {};
         check(d.propose(4, out) == 4 && out[0] == 13 && out[1] == 14 && d.last_match() == 3,
               "ctor clamps max_match_ to clamped min_match_");
+    }
+    {   // A sampled lookup can earn the window during a copy and lose it within the same request.
+        SuffixDrafter d;
+        const int32_t source[] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26};
+        int32_t out[4];
+        d.sync(source, 16);
+        const auto guarded = [&](bool sampled, bool draw, std::optional<bool> drawn, bool prompt_only) {
+            return d.guard_lookup_match(sampled, draw, drawn, prompt_only, d.size() - 16);
+        };
+        d.append(0);
+        d.append(source, 4);
+        check(d.propose(4, out) == 4 && guarded(true, false, {}, true),
+              "a short prompt match keeps neural drafts");
+        check(!guarded(false, true, true, true) && !guarded(true, false, {}, false),
+              "greedy and unrestricted lookup keep the ordinary agreement rule");
+        d.append(source + 4, 4);
+        check(d.propose(1, out) == 1 && d.propose(4, out) == 4 && out[0] == 19 &&
+                  !guarded(true, false, {}, true) && !guarded(true, true, false, true),
+              "a long prompt copy admits agreement with deterministic drafts");
+        check(guarded(true, true, true, true) && guarded(true, true, {}, true),
+              "a copy cannot bypass a drawn or unknown draft guard");
+        d.append(source + 8, 1);
+        check(d.propose(1, out) == 1 && guarded(true, false, {}, true),
+              "a copy too close to the reply cannot earn a full lookup span");
+        d.append(source + 9, 7);
+        check(d.propose(1, out) == 1 && guarded(true, false, {}, true),
+              "a cursor that crosses the prompt boundary loses copy status");
+        d.append(1);
+        d.append(source, 8);
+        check(d.propose(1, out) == 1 && d.last_match() >= SuffixDrafter::LONG_ORDER &&
+                  guarded(true, false, {}, true),
+              "a long match sourced from the reply keeps neural drafts");
+        SuffixDrafter boundary;
+        boundary.sync(source, 16);
+        boundary.append(source, 7);   // the prompt ends in a partial repetition
+        boundary.append(source[7]);   // only this token belongs to the reply
+        check(boundary.propose(1, out) == 1 && boundary.last_match() >= SuffixDrafter::LONG_ORDER &&
+                  boundary.guard_lookup_match(true, false, {}, true, 1),
+              "the prompt tail cannot count as generated copy evidence");
+        SuffixDrafter slot, prepared;
+        prepared.sync(source, 16);
+        prepared.append(source[0]);
+        check(slot.sync_and_append(source, 16, source[0], &prepared), "slot uses the prepared prompt");
+        slot.append(source + 1, 7);
+        check(slot.propose(1, out) == 1 && !slot.guard_lookup_match(true, false, {}, true, slot.size() - 16),
+              "a prepared slot uses the same prompt boundary");
+        SuffixDrafter deferred;
+        const int32_t head[] = {41, 42};
+        deferred.sync_and_append(head, 1, head[1], nullptr);
+        deferred.append(source, 16);   // read the remaining prompt in the slot
+        deferred.append(0);
+        deferred.append(source, 8);
+        check(deferred.propose(1, out) == 1 && !deferred.guard_lookup_match(true, false, {}, true, 9),
+              "the prompt includes tokens read after slot admission");
+        // The same eight tokens, first as generated text and then as a cached prompt extension.
+        SuffixDrafter repeated;
+        repeated.sync(source, 16);
+        repeated.append(source, 8);
+        repeated.append(1);
+        repeated.append(source, 3);
+        check(repeated.propose(1, out) == 1 && repeated.guard_lookup_match(true, false, {}, true, 12),
+              "a repeat completed by the reply is not prompt evidence");
+        std::vector<int32_t> prompt(source, source + 16);
+        prompt.insert(prompt.end(), source, source + 8);
+        repeated.sync(prompt.data(), prompt.size());
+        repeated.append(1);
+        repeated.append(source, 3);
+        check(repeated.propose(1, out) == 1 && repeated.guard_lookup_match(true, false, {}, true, 4),
+              "a repeat at the end of the prompt has too little continuation");
+        prompt.resize(19);   // only the three-token key repeats
+        for (int i = 0; i < SuffixDrafter::LONG_ORDER; ++i) prompt.push_back(90 + i);
+        repeated.sync(prompt.data(), prompt.size());
+        repeated.append(1);
+        repeated.append(source, 3);
+        check(repeated.propose(1, out) == 1 && !repeated.guard_lookup_match(true, false, {}, true, 4) &&
+                  repeated.guard_lookup_match(true, true, true, true, 4),
+              "repeated prompt passages allow agreement with deterministic drafts only");
+        repeated.sync(source, 16);
+        repeated.append(source, 3);
+        check(repeated.propose(1, out) == 1 && repeated.guard_lookup_match(true, false, {}, true, 3),
+              "a shorter replacement prompt clears the old repeat");
+        slot.sync(source, 16);
+        check(slot.guard_lookup_match(true, false, {}, true, slot.size() - 16), "sync clears copy evidence");
     }
     {   // Equality-conditioned lookup adoption biases sampled row 0; lookup_adopt_allowed removes it.
         const auto exact_p0 = [](bool adopt0, bool adopt1) {

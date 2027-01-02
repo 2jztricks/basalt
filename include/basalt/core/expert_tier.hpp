@@ -8,6 +8,7 @@
 
 #include "basalt/core/expert_cache.hpp"
 #include "basalt/core/expert_map.hpp"
+#include "basalt/core/expert_tier_retained.hpp"
 #include "basalt/core/expert_tier_spec.hpp"
 #include "basalt/core/model_file.hpp"
 #include "basalt/core/loader.hpp"
@@ -353,6 +354,8 @@ public:
     int64_t gpu_slots() const;
     /// The bytes of the pinned RAM tier's places, every layer's.
     uint64_t ram_bytes() const;
+    /// Additional pinned capacity for peer homes, including alignment, already included in ram_bytes().
+    uint64_t retained_host_bytes() const { return retained_pin_.registered_bytes; }
 
     /// The lossy routing flags (ExpertTierSpec::route_*) this tier applies: 0 when off, or when every expert is held by a
     /// GPU (attach switches them off then, as nothing would be skipped and a bonus for every expert changes a biased choice).

@@ -255,6 +255,7 @@ public:
     bool window_cold() const override { return window_cold_; }
     double window_capture_ms() const override { return capture_ms_; }
     double off_card_expert_share() const override;
+    bool sampled_lookup_requires_copy() const override { return m_.stripe != nullptr; }
     double short_row_cost() const override { return m_.stripe ? 0.10 : 0.; }
     double long_row_cost() const override { return m_.stripe ? 0.225 : 0.; }
     // a short prompt reads as windows of kRows rows beside other requests (the rows of a session window)
@@ -461,7 +462,10 @@ private:
     const int32_t* draw(const model::DecodeRequest& r, int t0, int rows, cudaStream_t st, std::string& err,
                         bool* compact = nullptr);
     // session_mtp.cpp
-    bool mtp_history(Work& w, int64_t pos0, int rows, const int32_t* next, const float* h, std::string& err, int32_t anchor = -1, bool* prepared = nullptr);
+    int mtp_inputs(Work& w, int64_t pos, int rows, const int32_t* next, const float* h, int32_t anchor,
+                   bool allow_local_anchor = false);
+    bool mtp_history(Work& w, int64_t pos0, int rows, const int32_t* next, const float* h, std::string& err,
+                     int32_t anchor = -1, bool* prepared = nullptr, int staged = 0);
     /// While a draft_batch settles its slots, a slot's history rows join the batch's one call (false: no room, run them now).
     bool history_queue(int64_t pos0, int rows, const int32_t* next, const float* h);
     bool history_flush(std::string& err);

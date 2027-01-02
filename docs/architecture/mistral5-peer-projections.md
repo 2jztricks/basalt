@@ -73,6 +73,41 @@ and cutoff values against the primary for each width and measures transfer time.
 The primary retains all weights, combines the scores and runs the final rescore.
 An older peer can keep its projection and expert work without this extra step.
 
+For a two-slot session with one active decoder, the peer can project the retained
+MTP history while the primary commits recurrent state. Startup checks the result
+byte for byte against the primary at widths one through four. A mismatch or
+insufficient peer memory keeps history local. Only retained rows enter the cache.
+If the four history rows fill the transfer, the primary can project a fifth
+input, the anchor, while the helper finishes the history. The fifth input
+never enters the history cache.
+
+For short DeltaProduct scans the primary can process two adjacent values per
+warp. The paired kernel requires aligned inputs and outputs, the native
+coefficient stride and two to four rows. Other shapes use the ordinary scan.
+
+## Keeping peer experts in RAM
+
+On a two-card Nano run with automatic placement, a uniform expert tier can
+keep a private RAM copy of each peer home. This costs up to a second copy of
+the peer weights in pinned RAM. Look for `peer homes` in the load log to see
+the allocation and how many copies were seeded. An explicit RAM budget,
+frozen placement, file-backed experts or an unsuccessful pin keeps the
+ordinary transfers.
+
+Converted weights are copied once after the layout is final. A promotion
+can also retain its RAM source. When that expert leaves the peer, the tier
+can use the retained bytes instead of copying the weights back. The normal
+transfer fence still protects the exchange. Retention changes neither which
+experts are selected nor which device owns each expert.
+
+The prompt planner charges the extra page tables against at most one eighth
+of the launch padding. Buffer sizes, the reserve and the margin for a mapped
+loan stay unchanged.
+
+The vocabulary probe also times a two-part transfer. The primary can process the
+first part while the helper finishes the second. It checks the cutoff at zero
+margin before using this schedule.
+
 An eligible solo, sampled, four-row window can defer its last proposal. The engine
 copies the fixed-cost policy and applies the same observation it will receive at the
 end of the window. It omits the proposal only if the previous proposal already
@@ -119,6 +154,17 @@ The small-window kernels reuse router inputs and activation masks. At widths
 of two to four, the vocabulary rescore can stripe candidates across the GPU
 when the entire scan fits in one pass. The device's multiprocessor count
 determines the grid. Wider or multi-pass scans use the general kernel.
+
+With peer projections active, sampled decoding checks the suffix index for
+repeated passages. A repeated trigram with no overlap and eight more tokens
+in the prompt lets the cost policy consider short matches. Otherwise, agreement
+can admit a lookup when the reply follows a prompt span for eight tokens and
+at least eight source tokens remain. The cursor is checked each window.
+Repeats that start in the reply cannot qualify the prompt.
+
+This only gates agreement with deterministic drafts. Drawn drafts and drafts
+of unknown origin retain the sampling guard. Greedy decoding, independent
+overrides and windows without neural drafts keep their usual rules.
 
 For an isolated comparison, pin the same expert placement on both builds with
 `--diag-tier-frozen` and check the reported counts. This suppresses the widened

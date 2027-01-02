@@ -55,6 +55,13 @@ struct Profile {
     }
 };
 
+inline bool start_with_light(int rows, const Profile& p, int light) {
+    if (rows != 3 || !light) return false;
+    for (int i = 0; i < cuts; ++i)
+        if (cut(i) == light) return use_helper(p.local, p.split[i]);
+    return false;
+}
+
 struct Division {
     int plain = 0, routed = 0;
     bool dense = false;

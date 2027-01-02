@@ -374,11 +374,28 @@ __device__ __forceinline__ void mx_mmvq_stage(const uint8_t* __restrict__ w_base
                 static_assert(CT == 1 && RPB == 16 && (WPB == 8 || WPB == 16));
                 // Inactive MMA columns still participate in the instruction.
                 // Keep only columns 0..3. For each warp 64 consecutive results.
-                if (col < 4) s_part[wp * 64 + col * 16 + row] = val;
+                // Eight lanes read the partials for one result below. Rotate groups of four
+                // columns across the 32 banks without aliasing any producer's 64 floats.
+                constexpr int rotate = WPB == 16 ? 7 : 0;
+                if (col < 4) s_part[wp * 64 + ((col * 16 + row) ^ ((wp & rotate) * 4))] = val;
             } else
                 s_part[(col * RPB + row) * (WPB + 1) + wp_hi * 8 + wp_lo] = val;
         }
         __syncthreads();
+        if constexpr (FOUR && WPB == 16) {
+            // Keep the 8,4,2,1 fold in the same order. Four independent results per warp,
+            // each from one eight-lane group, leave no serial chain of sixteen shared loads.
+            const int idx = tid / 8, part = tid & 7, col = idx / 16;
+            if (col0 + col < ncols) {
+                const float* p = s_part + part * 64 + (idx ^ (part * 4));
+                float sum = __fadd_rn(p[0], p[8 * 64]);
+#pragma unroll
+                for (int d = 4; d; d >>= 1)
+                    sum = __fadd_rn(sum, __shfl_xor_sync(0xffffffffu, sum, d, 8));
+                if (!part) y_base[(int64_t)(col0 + col) * y_col_stride + row0 + idx % 16] = sum;
+            }
+            continue;
+        }
         for (int idx = tid; idx < 8 * RPB; idx += kThreads) {
             const int row = idx & (RPB - 1), col = idx / RPB;
             if (col0 + 8 * ct + col >= ncols) continue;

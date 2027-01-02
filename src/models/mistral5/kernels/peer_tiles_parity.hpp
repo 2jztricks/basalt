@@ -75,6 +75,46 @@ inline void test_peer_product(void (*expect)(bool, const char*)) {
     for (auto* p : {src, ref, y, far}) cudaFree(p);
 }
 
+// Compare a full history plus a local anchor with the two independent input preparations.
+// Use the native 6144 -> 3072 product on both sides, without requiring a second GPU.
+inline void test_peer_anchor(void (*expect)(bool, const char*)) {
+    constexpr int E = 3072, K = 2 * E, history = 4, rows = history + 1;
+    constexpr size_t stride = K / 128 * 132;
+    const size_t prefix = kernels::native_q8_1_bytes(K, history);
+    const size_t bytes = kernels::native_q8_1_bytes(K, rows);
+    std::vector<uint8_t> weights(E * stride);
+    for (size_t i = 0; i < weights.size(); i += 132) std::memset(weights.data() + i, 127, 4);
+    for (int i = 0; i < E; ++i) {
+        const int col = 2 * i + (i & 1);
+        weights[i * stride + col / 128 * 132 + 4 + col % 128] = 0x38;
+    }
+    auto *w = dev(weights), *q = zeros<uint8_t>(bytes), *ref = zeros<uint8_t>(bytes);
+    auto *e = dev(rnd(rows * E, -1, 1, 710)), *h = dev(rnd(rows * E, -1, 1, 711));
+    auto *norm = dev(rnd(E, 0.5f, 1.5f, 712)), *cat = zeros<float>(rows * K);
+    auto *anchor = zeros<float>(E), *solo = zeros<float>(E);
+    cudaStream_t stream{};
+    expect(cudaStreamCreate(&stream) == cudaSuccess, "create MTP test stream");
+    const auto prepare = [&](int first, int count, uint8_t* dst) {
+        mtp_concat(e + first * E, h + first * E, norm, norm, 1e-5f, count, E, cat, stream);
+        kernels::native_quantize_q8_1(cat, dst, K, count, stream);
+    };
+    prepare(0, rows, q);
+    prepare(0, history, ref);
+    prepare(history, 1, ref + prefix);
+    expect(cudaStreamSynchronize(stream) == cudaSuccess, "MTP anchor preparation");
+    expect(host(q, bytes) == host(ref, bytes), "five MTP inputs match four history rows and one anchor");
+    kernels::native_mxfp8_mmvq(w, q + prefix, anchor, K, E, 1, stream);
+    kernels::native_mxfp8_mmvq(w, ref + prefix, solo, K, E, 1, stream);
+    expect(cudaStreamSynchronize(stream) == cudaSuccess, "MTP local anchor projection");
+    cudaStreamDestroy(stream);
+    const auto got = host(anchor, E), want = host(solo, E);
+    expect(std::memcmp(got.data(), want.data(), E * sizeof(float)) == 0 &&
+               std::any_of(got.begin(), got.end(), [](float v) { return v != 0.f; }),
+           "fifth MTP column matches the standalone projection");
+    for (auto* ptr : {w, q, ref}) cudaFree(ptr);
+    for (auto* ptr : {e, h, norm, cat, anchor, solo}) cudaFree(ptr);
+}
+
 inline void test_peer_tiles(void (*expect)(bool, const char*)) {
     constexpr int width = 3072, hidden = 12288;
     constexpr size_t matrix = (size_t) width * hidden / 128 * 132;

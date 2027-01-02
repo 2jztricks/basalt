@@ -1,6 +1,47 @@
+// Stamp every resident slot except the peer victim. The only possible promotion is the
+// requested exchange. On the way back the incoming expert's original bytes must reappear.
+static void check_retained_exchange(core::ExpertTier& tier, const std::vector<uint8_t>& data, uint64_t blob) {
+    const int peer = tier.peer_homes();
+    CHECK(tier.retained_host_bytes() == kLayers * core::ram_padded(peer * blob));
+    CHECK(tier.ram_bytes() == kLayers * (kExperts - peer + 1) * blob + tier.retained_host_bytes());
+    int victim = -1, cold = -1;
+    for (int e = 0; e < kExperts; ++e) {
+        const auto src = tier.locate(0, e);
+        if (src.peer) victim = e;
+        if (!src.dev && tier.ram_blob(0, e)) cold = e;
+    }
+    if (cold < 0 || victim < 0) return;   // the cards already cover the layer
+    const auto* original = tier.ram_blob(0, cold);
+    auto exchange = [&](int in, int out) {
+        std::vector<int32_t> ids;
+        for (int e = 0; e < kExperts; ++e) {
+            const auto src = tier.locate(0, e);
+            if (e != out && (src.dev || src.peer)) ids.push_back(e);
+        }
+        ids.push_back(in);
+        tier.begin_token();
+        core::ExpertTier::Lookup lk;
+        std::string err;
+        if (!tier.lookup(0, ids.data(), (int) ids.size(), lk, err)) return false;
+        tier.promote(0, lk);
+        tier.mark_gap(nullptr);
+        tier.pump(-1, 1);   // issue one piece without landing the layer
+        CHECK(tier.ram_blob(0, in) && !tier.ram_blob(0, out));
+        tier.settle();
+        const auto* host = tier.ram_blob(0, out);
+        return !tier.tier_failed() && tier.locate(0, in).peer && !tier.ram_blob(0, in) && host &&
+               std::memcmp(host, data.data() + (size_t) out * blob, blob) == 0;
+    };
+    const bool promoted = exchange(cold, victim);
+    CHECK(promoted);
+    if (!promoted) return;
+    CHECK(exchange(victim, cold));
+    CHECK(tier.ram_blob(0, cold) == original);
+}
+
 // a second card holding homes of its own: a lookup of one of them is a second card hit, and its slots hold the pack's bytes
 static void check_peer_homes(const std::string& path, int fd, const std::vector<uint8_t>& data,
-                             const kernels::NativeExpertLayout& L) {
+                             const kernels::NativeExpertLayout& L, bool automatic = false) {
     const uint64_t blob = L.bytes;
     core::ExpertTierSpec spec;
     spec.area = "basalt test";
@@ -8,15 +49,21 @@ static void check_peer_homes(const std::string& path, int fd, const std::vector<
     spec.n_layers = kLayers;
     spec.n_expert = kExperts;
     spec.top_k = 6;
+    spec.retain_peer_homes = true;
     spec.n_embd = kDim;
     spec.n_ff = kDim;
     for (int l = 0; l < kLayers; ++l) spec.layers.push_back({kQ4K, kQ4K, (uint64_t) l * kExperts * blob, blob, 0.f});
     spec.path = path;
     spec.fd = fd;
     spec.range = core::FileRange(path, 0, data.size());
-    spec.diag_tier_ram = kExperts;
-    spec.diag_tier_vram = kSlots;
-    spec.admit_uses = 2;
+    if (automatic) {
+        spec.expert_cache = kLayers * kSlots;
+        spec.admit_uses = 1;
+    } else {
+        spec.diag_tier_ram = kExperts;
+        spec.diag_tier_vram = kSlots;
+        spec.admit_uses = 2;
+    }
     spec.share_stride = blob;
     spec.share_max_tokens = 64;
     spec.gpus.mode = basalt::program::GpuMode::Peer;   // GPU 0 main, GPU 1 its peer
@@ -40,6 +87,9 @@ static void check_peer_homes(const std::string& path, int fd, const std::vector<
     if (!ok) std::fprintf(stderr, "two cards: %s\n", err.c_str());
     CHECK(ok);
     if (ok) {
+        if (!automatic) CHECK(!tier.retained_host_bytes());
+        else if (tier.retained_host_bytes()) check_retained_exchange(tier, data, blob);
+        else std::printf("expert_tier_test: optional peer pin unavailable, checking ordinary transfers\n");
         Lcg r{99};
         for (int t = 0; t < 400; ++t) {
             tier.begin_token(1);
@@ -68,6 +118,10 @@ static void check_peer_homes(const std::string& path, int fd, const std::vector<
         for (int l = 0; l < kLayers; ++l)
             for (int e = 0; e < kExperts; ++e) {
                 const core::ExpertTier::Source src = tier.locate(l, e);
+                if (const auto* host = tier.ram_blob(l, e)) {
+                    CHECK(!src.peer);
+                    CHECK(std::memcmp(host, data.data() + ((size_t) l * kExperts + e) * blob, blob) == 0);
+                }
                 const uint8_t* where = src.dev ? src.dev : src.peer;
                 if (!where) continue;
                 CHECK(cudaMemcpy(back.data(), where, blob, cudaMemcpyDefault) == cudaSuccess);

@@ -80,10 +80,12 @@ void prepare(const uint8_t* input, Plan& p) {
                 active &= active - 1;
                 const uint32_t u = load32(b + 2 + 4 * g);
                 signs |= u;
-                // Missing halves may reread the other half, since their input is zero.
-                const unsigned off0 = k * 1024u + (unsigned((u & 65535u) == 0) << 9);
+                // With one live pair both offsets name its line. Keep that pair in
+                // the low word even for a split tile, which reads the same pair twice.
+                const bool upper_only = (u & 65535u) == 0;
+                const unsigned off0 = k * 1024u + (unsigned(upper_only) << 9);
                 const unsigned off1 = k * 1024u + (unsigned((u >> 16) != 0) << 9);
-                p.terms[a][g][used[g]] = {off0 | (off1 << 16), u, adjust};
+                p.terms[a][g][used[g]] = {off0 | (off1 << 16), upper_only ? u >> 16 : u, adjust};
                 ++used[g];
             }
         }
@@ -110,6 +112,11 @@ inline Sums<Halves> product(const uint8_t* lane, const Entry* list, int n, int g
     const auto lut = _mm512_broadcast_i32x4(_mm_setr_epi8(0,1,2,3,4,6,8,12,0,-1,-2,-3,-4,-6,-8,-12));
     const auto nibble = _mm512_set1_epi8(15);
     const auto zero = _mm512_setzero_si512();
+    struct Codes { __m512i lo, hi; };
+    const auto decode = [&](__m512i w) {
+        return Codes{_mm512_shuffle_epi8(lut, _mm512_and_si512(w, nibble)),
+                     _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(w, 4), nibble))};
+    };
     const uint8_t* weights = lane + 4096 + 64 * g;
     Sums<Halves> sum{};
     for (int i = 0; i < n; ++i) {
@@ -126,24 +133,36 @@ inline Sums<Halves> product(const uint8_t* lane, const Entry* list, int n, int g
                 _mm_prefetch(reinterpret_cast<const char*>(weights + high), _MM_HINT_T0);
             if (!g) _mm_prefetch(reinterpret_cast<const char*>(lane + ((look >> 4) & 4032)), _MM_HINT_T0);
         }
-        const auto low = _mm512_load_si512(weights + (pos & 65535u));
-        const auto high = _mm512_load_si512(weights + (pos >> 16));
+        const unsigned off0 = pos & 65535u, off1 = pos >> 16;
+        const auto low = _mm512_load_si512(weights + off0);
         const auto u = _mm512_set1_epi32((int) list[i].input);
         const auto adj = _mm512_set1_epi32((int) list[i].adjust);
         const auto* s = reinterpret_cast<const __m128i*>(lane + ((pos >> 4) & 4032) + 32 * half);
-        for (int h = 0; h < Halves; ++h) {
-            const auto idx = _mm512_add_epi16(order, _mm512_set1_epi16(short(16 * h)));
-            const auto w = _mm512_permutex2var_epi16(low, idx, high);
+        const auto accumulate = [&](int h, __m512i input, Codes codes) {
             const auto e0 = _mm512_cvtepu8_epi32(_mm_load_si128(s + 2 * h));
             const auto e1 = _mm512_cvtepu8_epi32(_mm_load_si128(s + 2 * h + 1));
             const auto d0 = _mm512_castsi512_ps(_mm512_add_epi32(_mm512_slli_epi32(e0, 23), adj));
             const auto d1 = _mm512_castsi512_ps(_mm512_add_epi32(_mm512_slli_epi32(e1, 23), adj));
-            const auto l = _mm512_shuffle_epi8(lut, _mm512_and_si512(w, nibble));
-            const auto hi = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(w, 4), nibble));
-            const auto dot0 = _mm512_dpbusd_epi32(zero, u, l);
-            const auto dot1 = _mm512_dpbusd_epi32(zero, u, hi);
+            const auto dot0 = _mm512_dpbusd_epi32(zero, input, codes.lo);
+            const auto dot1 = _mm512_dpbusd_epi32(zero, input, codes.hi);
             sum.lo[h] = _mm512_fmadd_ps(d0, _mm512_cvtepi32_ps(dot0), sum.lo[h]);
             sum.hi[h] = _mm512_fmadd_ps(d1, _mm512_cvtepi32_ps(dot1), sum.hi[h]);
+        };
+        if constexpr (Halves == 2) {
+            if (off0 == off1) {
+                // Select word j and j+16 from one line instead of j and j+32
+                // from two. Each dword now holds the same pair for rows r and r+32.
+                const auto rows = _mm512_sub_epi32(order, _mm512_set1_epi32(16 << 16));
+                const auto codes = decode(_mm512_permutexvar_epi16(rows, low));
+                accumulate(0, u, codes);
+                accumulate(1, _mm512_slli_epi32(u, 16), codes);
+                continue;
+            }
+        }
+        const auto high = _mm512_load_si512(weights + off1);
+        for (int h = 0; h < Halves; ++h) {
+            const auto idx = _mm512_add_epi16(order, _mm512_set1_epi16(short(16 * h)));
+            accumulate(h, u, decode(_mm512_permutex2var_epi16(low, idx, high)));
         }
     }
     return sum;

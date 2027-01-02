@@ -567,6 +567,7 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
     if (mtp_ && sector_cards && g.n_moe == 28 && layers == g.n_moe + 1 &&
         g.n_expert == 512 && g.n_used == 10 && (req.expert_cache <= 0 || req.diag_tier_frozen))
         s.mxfp4_sector_layers = g.n_moe;
+    s.retain_peer_homes = paired && s.mxfp4_sector_layers > 0 && !req.reproducible;
     if (req.gpus.cards.size() <= 1 && req.expert_cache <= 0 && !req.diag_tier_frozen &&
         req.diag_tier_ram < 0 && req.diag_tier_vram < 0)
         s.weight_home_copies = true;
@@ -690,6 +691,10 @@ model::Result Mistral5Model::attach(const model::LoadRequest& req, std::vector<s
             try { stripe->tune_proxy(*this); }
             catch (const std::exception& e) { return {model::Status::Error, std::string("mistral5: proxy calibration: ") + e.what()}; }
         }
+    }
+    if (stripe && mtp_ && slots_ == 2) {
+        try { stripe->prepare_history(*this); }
+        catch (const std::exception& e) { return {model::Status::Error, std::string("mistral5: history projection: ") + e.what()}; }
     }
     if (!shared_init(err)) return {model::Status::Error, "mistral5: " + err};
     for (int i = 0; i < slots_; ++i) {

@@ -243,7 +243,10 @@ int main() {
     }
     check_bounded_lend(path, fd, data, blob);
 
-    if (n_dev >= 2) check_peer_homes(path, fd, data, L);
+    if (n_dev >= 2) {
+        check_peer_homes(path, fd, data, L);
+        check_peer_homes(path, fd, data, L, /*automatic=*/true);
+    }
 
     // v8 per-expert compact RAM packing beside GPU homes (homes_.main > 0, homes_.file == 0: e.g. 128 GiB workstation + 64 GiB VRAM)
     {
