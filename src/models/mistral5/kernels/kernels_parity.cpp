@@ -18,6 +18,7 @@
 #include "kernel_test.hpp"
 #include "latent_parity.hpp"
 #include "residual_parity.hpp"
+#include "peer_tiles_parity.hpp"
 #include "scan_parity.hpp"
 #include "moe_ring_parity.hpp"
 #include "prompt_prefill_bench.hpp"
@@ -72,6 +73,43 @@ void test_gdp_commit() {
     };
     float* got = zeros<float>(layers * S);
     const size_t bytes = layers * S * sizeof(float);
+    // The first layer's seeded tape, with hashes from host replay of the scalar warp order.
+    // Padding the coefficient stride selects the four-warp scan without changing the state or output layout.
+    {
+        const int W = s.out_cols(), ld = A + 8;
+        const uint64_t states[] = {0x00d8a95c2a676834ull, 0x7af11d1329d2456dull, 0xd5b60be3b044ab71ull};
+        const uint64_t outputs[] = {0x6638fd776d0e9076ull, 0x4b1be81fe2be8e37ull, 0x48ce2c71cfc3d586ull};
+        float *padded = zeros<float>(4 * ld), *y = zeros<float>(4 * W), *out = zeros<float>(4 * W + 1);
+        float* shifted = zeros<float>(4 * C + 1);
+        cudaMemcpy(shifted + 1, conv, 4 * C * sizeof(float), cudaMemcpyDeviceToDevice);
+        cudaMemcpy2D(padded, ld * sizeof(float), ab, A * sizeof(float), A * sizeof(float), 4, cudaMemcpyDeviceToDevice);
+        for (int n : {2, 3, 4}) {
+            const auto baseline = [&] { gdp_scan(conv, padded, ld, initial, ref, n, s, y, nullptr); };
+            const auto paired = [&] { gdp_scan(conv, ab, A, initial, got, n, s, out, nullptr); };
+            baseline();
+            const auto want = host(ref, S), readout = host(y, n * W);
+            expect(fnv1a64(want.data(), S * sizeof(float)) == states[n - 2] &&
+                       fnv1a64(readout.data(), n * W * sizeof(float)) == outputs[n - 2], "gdp_scan: frozen short window");
+            const auto check_scan = [&](const float* input, int offset) {
+                cudaMemset(got, 0xff, S * sizeof(float));
+                cudaMemset(out, 0xff, (n * W + 1) * sizeof(float));
+                gdp_scan(input, ab, A, initial, got, n, s, out + offset, nullptr);
+                const auto actual = host(got, S), values = host(out, n * W + 1);
+                expect(std::memcmp(actual.data(), want.data(), S * sizeof(float)) == 0 &&
+                           std::memcmp(values.data() + offset, readout.data(), n * W * sizeof(float)) == 0 &&
+                           std::isnan(values[offset ? 0 : n * W]),
+                       "gdp_scan: short window state and readout match the padded scan");
+            };
+            check_scan(conv, 0);
+            check_scan(conv, 1);
+            check_scan(shifted + 1, 0);
+            const double before = time_us(baseline, 100), after = time_us(paired, 100);
+            const double traffic = (2 * S + n * (C + A + W)) * sizeof(float);
+            std::printf("bench gdp_scan T%d: padded %.3f us, paired %.3f us (%.1f logical GB/s, warm)\n",
+                        n, before, after, traffic / (after * 1e3));
+        }
+        cudaFree(padded), cudaFree(y), cudaFree(out), cudaFree(shifted);
+    }
     const uint64_t hashes[] = {0x92ca6fac71944a62ull, 0xb159d1125efe0031ull, 0xb4dc7fe8075fc122ull, 0x9e462745ae805510ull};
     int i = 0;
     for (int n : {1, 2, 3, kRows - 1}) {
@@ -170,6 +208,68 @@ void test_gdp() {
         expect(host(f_conv, (size_t) R * C) == host(p_conv, (size_t) R * C), "gdp_conv_prep: conv and norms are bitwise");
         expect(host(f_ab, ab.size()) == host(p_ab, ab.size()), "gdp_conv_prep: decays and betas are bitwise");
         for (void* p : {(void*) f_conv, (void*) f_ab, (void*) f_in, (void*) p_conv, (void*) p_ab}) cudaFree(p);
+    }
+    // Keep the entire reference on one device. The incoming peer suffix is tightly packed and its
+    // corresponding columns in the local copy are poisoned, so accidentally reading them cannot pass.
+    {
+        constexpr int width = 18432, gates = 1536, qb = gates / 32 * 36;
+        const auto all = rnd(4 * width, -1, 1, 122);
+        auto* full = dev(all);
+        auto* norm = dev(rnd(gates, 0.1, 1.5, 123));
+        auto *fc = zeros<float>(4 * C), *fi = zeros<float>(4 * C), *fa = dev(ab);
+        auto *tc = zeros<float>(4 * C), *ti = zeros<float>(4 * C), *ta = dev(ab);
+        auto *next = dev(S0), *want = dev(S0), *o = zeros<float>(4 * gates);
+        auto *q = zeros<uint8_t>(4 * qb), *ref = zeros<uint8_t>(4 * qb);
+        for (int rows = 1; rows <= 4; ++rows) {
+            cudaMemcpy(fa, d_ab, rows * ABW * sizeof(float), cudaMemcpyDeviceToDevice);
+            gdp_conv_prep(full, width, d_w, d_st0, rows, s, fc, fi, fa, ABW, d_al, d_dt, nullptr);
+            gdp_scan(fc, fa, ABW, d_S, want, rows, s, o, nullptr);
+            gdp_gate_norm(o, full + C, width, norm, 1e-5f, rows, s, nullptr, ref, GdpCodes::Q8_1, nullptr);
+            for (int n : {2048, 2560, 3072, 3584, 4096, 4608}) {
+                auto split = all;
+                std::vector<float> tail(rows * n);
+                for (int r = 0; r < rows; ++r) {
+                    const int end = (r + 1) * width;
+                    std::copy_n(all.data() + end - n, n, tail.data() + r * n);
+                    std::fill_n(split.data() + end - n, n, -321.f);
+                }
+                auto *local = dev(split), *remote = dev(tail);
+                auto run = [&] {
+                    if (rows == 1)
+                        asym::grid_run(local, remote, n, d_w, d_st0, rows, tc, ti, ta, d_al, d_dt, d_S, next, o, norm,
+                                       1e-5f, q, nullptr, nullptr, nullptr);
+                    else
+                        asym::fold_prep(local, remote, n, d_w, d_st0, rows, tc, ti, ta, d_al, d_dt, nullptr);
+                };
+                cudaMemcpy(ta, d_ab, rows * ABW * sizeof(float), cudaMemcpyDeviceToDevice);
+                run();
+                ck("peer suffix");
+                expect(host(tc, rows * C) == host(fc, rows * C), "peer: conv");
+                expect(host(ti, rows * C) == host(fi, rows * C), "peer: history");
+                expect(host(ta, rows * ABW) == host(fa, rows * ABW), "peer: coefficients");
+                if (rows > 1) {
+                    for (int r = 0; r < rows; ++r)
+                        expect(host(local + r * width + C, gates) == host(full + r * width + C, gates), "peer: gates");
+                    cudaMemset(o, 0xff, rows * gates * sizeof(float));
+                    cudaMemset(q, 0x55, rows * qb);
+                    const basalt::kernels::PdlScope pdl(true, true);
+                    gdp_scan(tc, ta, ABW, d_S, next, rows, s, o, nullptr);
+                    gdp_gate_norm(o, local + C, width, norm, 1e-5f, rows, s, nullptr, q, GdpCodes::Q8_1, nullptr);
+                }
+                expect(host(next, S0.size()) == host(want, S0.size()), "peer: next state");
+                expect(host(q, rows * qb) == host(ref, rows * qb), "peer: normalized Q8");
+                if (n == 3072) {
+                    const double us = time_us(run);
+                    const int bytes = (rows * (width + 2 * C) + 7 * C + (rows == 1 ? 2 * (int) S0.size() : 0)) * 4;
+                    std::printf("bench peer suffix T%d %.3f us, %.1f logical GB/s\n", rows, us, bytes / (us * 1000.));
+                }
+                cudaFree(local);
+                cudaFree(remote);
+            }
+        }
+        for (auto* p : {full, norm, fc, fi, fa, tc, ti, ta, next, want, o}) cudaFree(p);
+        cudaFree(q);
+        cudaFree(ref);
     }
     expect(test_conv_prompt(), "prompt convolution, gate, history and strided scan");
     {   // a batch window's segments in one launch each (gdp_conv_prep_segs, gdp_scan_segs): each segment the bits of its own
@@ -292,14 +392,21 @@ void test_gdp() {
     expect(host(d_o1, oref.size()) == out, "gdp_scan row by row is bitwise the call");
     expect(host(d_S1, S.size()) == host(d_S, S.size()), "gdp_scan state row by row is bitwise the call");
 
-    // Alternate the multi-row launch and its single-row tail on the same state.
-    cudaMemcpy(d_S1, S0.data(), S0.size() * sizeof(float), cudaMemcpyHostToDevice);
-    cudaMemset(d_o1, 0, oref.size() * sizeof(float));
-    for (int r = 0; r < R; r += 4)
-        gdp_scan(d_conv + (size_t) r * C, d_ab + (size_t) r * ABW, ABW, d_S1, d_S1, std::min(R - r, 4), s,
-                 d_o1 + (size_t) r * H * kGdpV, nullptr);
-    expect(host(d_o1, oref.size()) == out, "gdp_scan four-row windows and tail match the full scan");
-    expect(host(d_S1, S.size()) == host(d_S, S.size()), "gdp_scan four-row windows and tail preserve state");
+    // Change each token's position within the window, updating the same state in place.
+    const auto full_state = host(d_S, S.size());
+    for (int width : {2, 3, 4}) {
+        cudaMemcpy(d_S1, S0.data(), S0.size() * sizeof(float), cudaMemcpyHostToDevice);
+        cudaMemset(d_o1, 0xff, oref.size() * sizeof(float));
+        for (int r = 0; r < R; r += width)
+            gdp_scan(d_conv + (size_t) r * C, d_ab + (size_t) r * ABW, ABW, d_S1, d_S1, std::min(R - r, width), s,
+                     d_o1 + (size_t) r * H * kGdpV, nullptr);
+        const auto values = host(d_o1, oref.size()), state = host(d_S1, S.size());
+        expect(std::memcmp(values.data(), out.data(), out.size() * sizeof(float)) == 0, "gdp_scan windows match the full scan");
+        expect(std::memcmp(state.data(), full_state.data(), S.size() * sizeof(float)) == 0, "gdp_scan windows preserve state");
+        std::printf("gdp_scan T%d windows: ", width);
+        report_error("output", values, oref);
+        report_error("state", state, S);
+    }
 
     float* d_initial = dev(S0);
     const auto clear_results = [&] {
@@ -666,6 +773,9 @@ int main(int argc, char** argv) {
     }
     try {
         test_residual(expect);
+        test_peer_product(expect);
+        test_peer_tiles(expect);
+        test_peer_anchor(expect);
         expect(test_latent_combine(), "latent_combine: weighted rows, normalization and offset");
         expect(test_moe_ring(), "moe_ring host visibility, masks and abort");
         test_gdp();

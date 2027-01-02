@@ -4,6 +4,7 @@
 #include "basalt/models/mistral5/kernels.hpp"
 
 #include "basalt/core/gpu_mem_info.hpp"
+#include "basalt/kernels/doorbell.cuh"
 #include "basalt/kernels/pdl.hpp"
 #include "basalt/prefill/mxfp8_scale.cuh"
 #include "basalt/throw.hpp"
@@ -136,6 +137,133 @@ __global__ void __launch_bounds__(kThreads) latent_combine_kernel(const float* _
         const int i = threadIdx.x + c * kThreads;
         o[i] = (Full ? saved[c] : o[i]) * inv * norm[i];
     }
+}
+
+// A vector owns four adjacent features throughout the ten-slot sum. Only the sums
+// cross shared memory, so the RMS still sees the same three features per thread.
+__device__ __forceinline__ void mapped_sums4(int r, int t, unsigned mask, const float* local,
+                                              const float* mapped, float gate, float (&v)[3]) {
+    constexpr int k = 10, width = 3 * kThreads;
+    static_assert(width % (4 * 32) == 0);   // whole warps broadcast the gates
+    __shared__ __align__(16) float sums[width];
+    if (t < width / 4) {
+        float4 x[k];
+#pragma unroll
+        for (int j = 0; j < k; ++j) {
+            const int i = (r * k + j) * width + 4 * t;
+            x[j] = (mask & (1u << j)) ? __ldcv(reinterpret_cast<const float4*>(mapped + i))
+                                      : *reinterpret_cast<const float4*>(local + i);
+        }
+        float4 s = {};
+#pragma unroll
+        for (int j = 0; j < k; ++j) {
+            const float w = __shfl_sync(0xffffffffu, gate, j);
+            s.x += w * x[j].x;
+            s.y += w * x[j].y;
+            s.z += w * x[j].z;
+            s.w += w * x[j].w;
+        }
+        reinterpret_cast<float4*>(sums)[t] = s;
+    }
+    __syncthreads();
+#pragma unroll
+    for (int c = 0; c < 3; ++c) v[c] = sums[t + c * kThreads];
+}
+
+// Mapped peers and the CPU finish under one ticket. A row with only local experts can proceed immediately.
+// Keep the slot order and reduction tree of latent_combine_kernel<true>, including the order of the three columns.
+template <bool Vector>
+__device__ __forceinline__ void combine_mapped(int r, int t, const float* local, const float* mapped,
+                                               const int32_t* ids, const unsigned long long* tab, MoeBell* bell,
+                                               const uint32_t* seq, const float* weights, const float* norm,
+                                               float eps, float* out) {
+    constexpr int k = 10, width = 3 * kThreads;
+    // The router and RMS scales are ready before the replies. Each warp holds
+    // one gate per source lane and each thread keeps its own three scales.
+    float gate = 0.f, scale[3];
+    if constexpr (Vector) {
+        const int lane = t & 31;
+        if (lane < k) gate = weights[r * k + lane];
+#pragma unroll
+        for (int c = 0; c < 3; ++c) scale[c] = norm[t + c * kThreads];
+    }
+    unsigned remote = 0;
+    if (t < 32) {
+        const int e = t < k ? ids[r * k + t] : -1;
+        remote = __ballot_sync(0xffffffffu, e >= 0 && !tab[e]);
+    }
+    __shared__ unsigned mask;
+    if (!t) {
+        const bool ready = !remote || bk::doorbell_spin(&bell->done, *seq, &bell->abort, 8);
+        mask = ready ? remote : 0;
+    }
+    __syncthreads();
+    float v[3] = {};
+    if (Vector && mask) {
+        mapped_sums4(r, t, mask, local, mapped, gate, v);
+    } else {
+#pragma unroll
+        for (int j = 0; j < k; ++j) {
+            const int p = r * k + j;
+            const float w = Vector ? __shfl_sync(0xffffffffu, gate, j) : weights[p];
+#pragma unroll
+            for (int c = 0; c < 3; ++c) {
+                const int i = p * width + t + c * kThreads;
+                v[c] += w * ((mask & (1u << j)) ? __ldcv(mapped + i) : local[i]);
+            }
+        }
+    }
+    float ss = 0.f;
+#pragma unroll
+    for (int c = 0; c < 3; ++c) ss += v[c] * v[c];
+    const float inv = 1.f / sqrtf(block_sum(ss) / width + eps);
+#pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const int i = t + c * kThreads;
+        out[r * width + i] = v[c] * inv * (Vector ? scale[c] : norm[i]);
+    }
+}
+
+template <bool Vector>
+__global__ void __launch_bounds__(kThreads) latent_merge_mapped_kernel(
+    const float* local, const float* mapped, const int32_t* ids, const unsigned long long* tab,
+    MoeBell* bell, const uint32_t* seq, const float* weights, const float* norm, float eps, float* out,
+    int rows, const char* warm, size_t bytes) {
+    if (blockIdx.x >= rows) {
+        const int t = threadIdx.x;
+        const int e = t < rows * 10 ? ids[t] : -1;
+        if (!__syncthreads_or(e >= 0 && !tab[e])) return;
+        for (size_t line = (blockIdx.x - rows) * kThreads + t; line < bytes / 128; line += 64 * kThreads)
+            asm volatile("prefetch.global.L2 [%0];" :: "l"(warm + line * 128));
+        return;
+    }
+    combine_mapped<Vector>(blockIdx.x, threadIdx.x, local, mapped, ids, tab, bell, seq, weights, norm, eps, out);
+}
+
+// Two disjoint halves of a single MTP input. Keep the 256-thread
+// RMS tree, issuing the 12 loads before the dependent arithmetic.
+__global__ void __launch_bounds__(kThreads) mtp_halves(const uint16_t* table, const int32_t* token,
+                                                      const float* h, const float* we, const float* wh,
+                                                      float eps, float* out) {
+    constexpr int width = 3072;
+    static_assert(width == 12 * kThreads);
+    const bool hidden = blockIdx.x != 0;
+    const auto* row = hidden ? nullptr : table + (size_t) *token * width;
+    const float* w = hidden ? wh : we;
+    float x[12], scale[12];
+#pragma unroll
+    for (int j = 0; j < 12; ++j) {
+        const int i = threadIdx.x + kThreads * j;
+        scale[j] = w[i];
+        x[j] = hidden ? h[i] : __uint_as_float((uint32_t) row[i] << 16);
+    }
+    float ss = 0.f;
+#pragma unroll
+    for (int j = 0; j < 12; ++j) ss += x[j] * x[j];
+    const float inv = 1.f / sqrtf(block_sum(ss) / (float) width + eps);
+#pragma unroll
+    for (int j = 0; j < 12; ++j)
+        out[blockIdx.x * width + threadIdx.x + kThreads * j] = x[j] * inv * scale[j];
 }
 
 __global__ void __launch_bounds__(kThreads) mtp_concat_kernel(const float* __restrict__ e, const float* __restrict__ h,
@@ -480,6 +608,12 @@ void embed_streams(const uint16_t* table, const int32_t* tokens, int rows, int w
     check("embed_streams");
 }
 
+void mtp_embed_halves(const uint16_t* table, const int32_t* token, const float* h,
+                      const float* we, const float* wh, float eps, float* out, void* stream) {
+    mtp_halves<<<2, kThreads, 0, (cudaStream_t) stream>>>(table, token, h, we, wh, eps, out);
+    check("mtp_embed_halves");
+}
+
 void embed_rows(const uint16_t* table, const int32_t* tokens, int rows, int width, float* out, void* stream) {
     if (rows <= 0) return;
     embed_streams_kernel<<<rows, kThreads, 0, (cudaStream_t) stream>>>(table, tokens, width, 1, out);
@@ -496,6 +630,30 @@ void relu2(const float* x, float* y, int64_t n, float cap, void* stream) {
     if (n <= 0) return;
     bk::launch_pdl(relu2_kernel, dim3(elems_grid(n)), dim3(256), 0, (cudaStream_t) stream, x, y, n, cap);
     check("relu2");
+}
+
+// Start the cache reads only once the shared MLP has consumed its weights.
+// These are hints on the main stream. No remote or mapped data is read.
+static __global__ void prime_primary_kernel(const char* weights, int lines) {
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < lines; i += gridDim.x * blockDim.x)
+        asm volatile("prefetch.global.L2 [%0];" :: "l"(weights + i * 128) : "memory");
+}
+
+void prime_primary(const void* weights, int bytes, cudaStream_t stream) {
+    prime_primary_kernel<<<64, 256, 0, stream>>>(static_cast<const char*>(weights), bytes / 128);
+    check("prime_primary");
+}
+
+void latent_merge_mapped(const float* local, const float* mapped, const int32_t* ids, const unsigned long long* tab,
+                         MoeBell* bell, const uint32_t* seq, const float* weights, int rows, const float* norm,
+                         float eps, float* out, void* stream, const void* warm, size_t bytes) {
+    if (rows <= 0) return;
+    // With a 768-float stride every slot preserves the base alignment.
+    const bool packed = rows >= 2 && rows <= 4 && !(((uintptr_t) local | (uintptr_t) mapped) & 15u);
+    auto kernel = packed ? latent_merge_mapped_kernel<true> : latent_merge_mapped_kernel<false>;
+    kernel<<<rows + (warm && bytes ? 64 : 0), kThreads, 0, (cudaStream_t) stream>>>(
+        local, mapped, ids, tab, bell, seq, weights, norm, eps, out, rows, static_cast<const char*>(warm), bytes);
+    check("latent_merge_mapped");
 }
 
 void latent_combine(const float* e, const float* w, int rows, int k, int width, const float* norm, float eps, float* out,
@@ -628,11 +786,19 @@ void gdp_scan(const float* conv, const float* ab, int64_t ld_ab, const float* st
         bk::launch_pdl(gdp_scan_kernel<2>, grid, dim3(kScanWarps * 32), 0, st, conv, ab, ld_ab, state, state_out, rows,
                        s.heads, out);
         break;
-    case 3: {
-        // A multi-row scan keeps two sets of inputs live. Four warps per
-        // block give the scheduler smaller units for that longer recurrence.
+    case kScanPairSteps: {
+        // The V and readout strides are even, so aligned bases suffice for every pair.
         constexpr int W = 4;
-        if (rows > 1)
+        if (rows >= 2 && rows <= 4 && s.heads == kScanPairHeads && ld_ab == kScanPairAb && out &&
+            !(((uintptr_t) conv | (uintptr_t) out) & (alignof(float2) - 1))) {
+            const dim3 pairs(warps / (2 * kScanPairWarps));
+            const auto launch = [&](auto kernel) {
+                bk::launch_pdl(kernel, pairs, dim3(kScanPairWarps * 32), 0, st, conv, ab, state, state_out, out);
+            };
+            if (rows == 2) launch(gdp_scan_pairs_kernel<2>);
+            else if (rows == 3) launch(gdp_scan_pairs_kernel<3>);
+            else launch(gdp_scan_pairs_kernel<4>);
+        } else if (rows > 1)
             bk::launch_pdl(gdp_scan_kernel<3, W>, dim3((warps + W - 1) / W), dim3(W * 32), 0, st, conv, ab, ld_ab,
                            state, state_out, rows, s.heads, out);
         else

@@ -151,6 +151,17 @@ __device__ void idx_prepare_stage(const float* __restrict__ q, const float* __re
     if (lane == 0) qw[(size_t) r * heads + h] = kw[(size_t) r * ld_kw + kIdxDim + h] * s * head_scale;
 }
 
+// Full prefix, with no index queries. Independent planes share one launch.
+__global__ void prefix_keys_kernel(const float* k, const float* v, int64_t ld, const int32_t* pos,
+                                   uint8_t* kv, int64_t cs, int fmt, const float* kw, int64_t ldk,
+                                   const float* kn, const float* kb, float eps, uint8_t* idx, int64_t is,
+                                   int32_t* tail_tags) {
+    bk::pdl_wait();
+    if (blockIdx.y == 0) kv_store_stage(k, v, ld, pos, kv, cs, fmt, tail_tags);
+    else if (threadIdx.x < 32)
+        idx_prepare_stage(nullptr, kw, ldk, kn, kb, eps, pos, 0, 0.f, idx, is, nullptr, nullptr);
+}
+
 __global__ void idx_prepare_kernel(const float* __restrict__ q, const float* __restrict__ kw, int64_t ld_kw,
                                    const float* __restrict__ kn, const float* __restrict__ kb, float eps,
                                    const int32_t* __restrict__ pos, int heads, float head_scale,
@@ -523,6 +534,14 @@ void launch_sdsa_attend(const float* q, int64_t ld_q, const int32_t* pos, const 
 }
 
 }  // namespace
+
+void store_prefix_keys(const float* k, const float* v, int64_t ld, const int32_t* pos, int rows, const SdsaCache& c,
+                       const float* kw, int64_t ldk, const float* kn, const float* kb, float eps, void* stream) {
+    if (rows <= 0) return;
+    bk::launch_pdl(prefix_keys_kernel, dim3(rows, 2), dim3(128), 0, (cudaStream_t) stream, k, v, ld, pos, c.kv,
+                   kv_stride(c), (int) c.fmt, kw, ldk, kn, kb, eps, c.idx, idx_stride(c), c.tail_tags);
+    check("store_prefix_keys");
+}
 
 void kv_store(const float* k, const float* v, int64_t ld, const int32_t* pos, int rows, const SdsaCache& c, void* stream) {
     if (rows <= 0) return;

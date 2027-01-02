@@ -375,6 +375,14 @@ private:
                           uint64_t ram_reserve, uint64_t plan_extra,
                           const std::function<int()>& ram_slots_for);
     std::vector<core::RamAllocation> ram_allocations_;
+    // Extra places follow the uniform layer's ordinary swap place. They can become ordinary
+    // RAM homes on eviction, so keep their backing pinned until all transfers have drained.
+    core::RamAllocation retained_ram_;
+    core::RamPin retained_pin_;
+    std::vector<uint64_t> retained_offsets_;   ///< layer starts and end of the optional allocation
+    std::vector<RetainedHome> peer_backing_;       ///< indexed like ram_idx_, never consulted by lookup
+    uint64_t plan_retained(uint64_t room);
+    bool init_retained(std::string& err);
     uint8_t* ram_range_ = nullptr;          ///< the addresses reserved for all of them, under host VMM
     uint64_t ram_range_bytes_ = 0;
     std::thread ram_backing_;               ///< backs ram_allocations_ beside the start's reads, until land_ram()

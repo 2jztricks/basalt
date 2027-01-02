@@ -121,6 +121,8 @@ struct ExpertTierSpec {
     /// from RAM. False: only the experts no card homes are in RAM, and the copy slots past them stay empty. Needs
     /// per-expert layers; such a tier opens no extra slots beside the prompt workspaces (they could not be filled).
     bool lead_copies = false;
+    /// Keep a private RAM source for each movable peer home when the full uniform tier fits.
+    bool retain_peer_homes = false;
     /// Bytes of each segment the base arena of copies is mapped in, so a prompt or the caches can borrow part of it
     /// (ExpertTier::lend) and the rest keep their experts; 0: one allocation, which only lend_all gives up.
     uint64_t lend_segment = 0;
@@ -157,7 +159,8 @@ struct ExpertTierSpec {
     /// Permute gateless MXFP4 down matrices column-major once in RAM before seeding card copies so CPU sparse down,
     /// GPU sparse down, and prefill W4A8 share one layout when every expert fits in RAM on an AVX2 + FMA or AVX-512 host.
     bool sparse_down = false;
-    /// Target layers whose MXFP4 down planes may be packed in place when RAM and the main card each own experts.
+    /// Target layers whose MXFP4 down planes may be packed in place when RAM and one card (the main one, or a lone second
+    /// card) each own experts.
     int mxfp4_sector_layers = 0;
     bool weight_home_copies = false;        ///< distribute elastic ext_ copy slots by layer_weights when homes_.main > 0
     bool prefer_copy_on_cold_tie = false;   ///< prefer evicting a cold ext_ copy slot over a base home on equal capacity

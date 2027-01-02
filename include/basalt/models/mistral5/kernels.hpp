@@ -185,6 +185,11 @@ struct WarmRanges {
 void moe_merge(const int32_t* ids, int rows, int k, const unsigned long long* tab, const float* host_rows, float* out,
                int width, MoeBell* bell, const uint32_t* seq, void* stream, const void* warm = nullptr,
                size_t warm_bytes = 0, const PeerLink& link = PeerLink{});
+/// Ten 768-wide expert rows per token. Consume the mapped replies directly in the weighted sum and RMS norm.
+void latent_merge_mapped(const float* local, const float* mapped, const int32_t* ids, const unsigned long long* tab,
+                         MoeBell* bell, const uint32_t* seq, const float* weights, int rows, const float* norm,
+                         float eps, float* out, void* stream, const void* warm = nullptr, size_t bytes = 0);
+
 /// Single-card fused merge and latent_combine (k = 10, width = 768): waits on the bell only for rows with an off-card
 /// pick, reads off-card slots directly from mapped `host_rows`, writes the normed weighted sum into `out`, and pulls
 /// `warm` ranges into L2 while any row waits on the host.
@@ -331,6 +336,8 @@ constexpr int64_t kv_stride(const SdsaCache& c) { return c.cs ? c.cs : (int64_t)
 constexpr int64_t idx_stride(const SdsaCache& c) { return c.idx_cs ? c.idx_cs : (c.cs ? c.cs : (int64_t) kIdxRowBytes); }
 
 /// The rows' keys and values (k, v: 256 values each at row r * ld) into their positions' cache rows.
+void store_prefix_keys(const float* k, const float* v, int64_t ld, const int32_t* pos, int rows, const SdsaCache& c,
+                       const float* kw, int64_t ldk, const float* kn, const float* kb, float eps, void* stream);
 void kv_store(const float* k, const float* v, int64_t ld, const int32_t* pos, int rows, const SdsaCache& c, void* stream);
 
 /// The indexer's inputs of the rows: k = layernorm(kw[r][0..128)) (weights, biases, eps) to the positions' indexer rows;

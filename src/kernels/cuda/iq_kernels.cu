@@ -444,7 +444,7 @@ template<Act ACT>
 void grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start,
                   const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups,
                   int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
-                  int64_t grid_groups, [[maybe_unused]] float limit) {
+                  int64_t grid_groups, [[maybe_unused]] float limit, bool mapped_output = false) {
     constexpr bool CLAMP = ACT == Act::Clamp;
     if (cap_groups <= 0 || cap_entries <= 0) return;
     if (exl3_family(L.gu_type)) {   // the EXL3 types have their own kernels and no clamp or softcap
@@ -499,13 +499,13 @@ void grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr
     // groups and wide windows benefit from decoding the weights once for several entries.
     const bool rows2 = Lg.n_embd == 2048 && Lg.n_ff == 512 && cap_entries <= 64 && grid_groups <= 0;
     const dim3 ggu((unsigned) ((2 * Lg.n_ff + GU_ROWS - 1) / GU_ROWS), (unsigned) gy);
+    const bool fused_relu2 = ACT == Act::Relu2 && t_relu2_fused && !v1 && !g_old_kernels && mxfp4_gu_relu2_halfwarp_usable(L);
     if (g_exp_phase != 2) {
     if (ACT == Act::Relu2 && (L.up_type != L.gu_type || L.n_ff % 64 != 0)) {
         basalt::log::error("basalt", "native_expert_grouped: a gateless expert needs one type and n_ff %% 64 == 0");
         std::exit(1);
     }
     // a gateless MXFP4 expert of latent 768: up rows, squared ReLU and q8_1 (and the sparse down's masks) in one kernel
-    const bool fused_relu2 = ACT == Act::Relu2 && t_relu2_fused && !v1 && !g_old_kernels && mxfp4_gu_relu2_halfwarp_usable(L);
     if (fused_relu2) {
         const dim3 ghw((unsigned) (L.n_ff / 32), (unsigned) gy);
         if (sparse_dn)
@@ -602,13 +602,25 @@ void grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr
     if (g_exp_phase == 1) return;
     if (L.down_sectors) {
         const dim3 grid(24, (unsigned) gy);
-        // Both variants read sector weights. Use paired register lookups on narrow windows.
-        if (chain && cap_entries == cap_groups && cap_entries <= 30 && cap_entries % 10 == 0)
-            launch_dependent_smem<512>(sector_down<true>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+        // Use paired register lookups on narrow windows. Peer replies run without dependents.
+        // A grouped short resident result has the same entry destinations as
+        // a peer reply. Use the four-entry register path and coalesced stores,
+        // keeping the producer dependency and writing to the local pointer.
+        if (chain && fused_relu2 && cap_entries == cap_groups && cap_entries <= 40 &&
+            cap_entries % 10 == 0 && !mapped_output && g_exp_phase == 0)
+            launch_dependent_smem<512>(sector_down<true, true>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+        else if (chain && cap_entries == cap_groups && cap_entries <= 30 && cap_entries % 10 == 0)
+            launch_dependent_smem<512>(sector_down<true, false>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         else if (chain)
-            launch_dependent_smem<512>(sector_down<false>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+            launch_dependent_smem<512>(sector_down<false, false>, grid, 0, s, grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+        else if (mapped_output && cap_entries <= 4 * 10)
+            // The partner has already grouped equal experts. Keep the mapped
+            // writeback and exact reduction tree, only change nibble decoding.
+            sector_down<true, true><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+        else if (mapped_output)
+            sector_down<false, true><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         else
-            sector_down<false><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
+            sector_down<false, false><<<grid, 512, 0, s>>>(grp_ptr, grp_start, n_groups, ent_dst, hq, L, out);
         check("native_expert_grouped/sectors");
         return;
     }
@@ -633,7 +645,7 @@ void grouped_impl(const NativeExpertLayout& L, const unsigned long long* grp_ptr
 void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start,
                            const int32_t* n_groups, const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups,
                            int64_t cap_entries, const void* x_q8_1, void* scratch, float* out, void* stream,
-                           int64_t grid_groups) {
+                           int64_t grid_groups, bool mapped_output) {
     if (exl3_family(L.gu_type)) {   // x_q8_1 holds the tokens' float rows (native_expert_act_rows)
         if (L.gelu || L.gate_softcap > 0.0f || L.up_softcap > 0.0f || L.relu2_cap > 0.0f) {
             basalt::log::error("basalt", "native_expert_grouped: EXL3 type %d has no GELU gate, softcap or gateless form",
@@ -646,7 +658,7 @@ void native_expert_grouped(const NativeExpertLayout& L, const unsigned long long
     }
     if (L.relu2_cap > 0.0f)
         grouped_impl<Act::Relu2>(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, cap_groups, cap_entries, x_q8_1,
-                                 scratch, out, stream, grid_groups, 0.0f);
+                                 scratch, out, stream, grid_groups, 0.0f, mapped_output);
     else if (L.gelu)
         grouped_impl<Act::Gelu>(L, grp_ptr, grp_start, n_groups, ent_dst, ent_tok, cap_groups, cap_entries, x_q8_1,
                                 scratch, out, stream, grid_groups, 0.0f);

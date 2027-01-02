@@ -11,6 +11,7 @@
 #include "basalt/kernels/logprobs.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
 #include "models/mistral5/experts.hpp"
+#include "models/mistral5/peer_projection.hpp"
 #include "models/mistral5/prompt.hpp"
 
 #include <algorithm>
@@ -187,9 +188,9 @@ void lay_drafts(Drafts& d, const Geometry& g, int64_t context, A&& a, bool need_
 }
 // ... and each session's own: its chain's positions and tokens, its picks' log probabilities.
 template <class A>
-void lay_draft_own(Drafts& d, A&& a) {
-    d.lp = (float*) a((size_t) kMaxDrafts * bk::kLogprobStride * 4);
-    d.io = (int32_t*) a((2 * kMaxDrafts + 1) * 4);   // positions [kMaxDrafts], the anchor, the drafts [kMaxDrafts]
+void lay_draft_own(Drafts& d, int E, A&& a) {
+    d.io = (int32_t*) a(Drafts::kBytes);
+    d.second_row = (float*) a((size_t) E * sizeof(float));
 }
 // The bytes of a session's fixed region.
 uint64_t fixed_bytes(const Geometry& g, bool mtp, int rows) {
@@ -198,7 +199,7 @@ uint64_t fixed_bytes(const Geometry& g, bool mtp, int rows) {
     lay_own(o, g, rows, b);
     if (mtp) {
         Drafts d;
-        lay_draft_own(d, b);
+        lay_draft_own(d, g.n_embd, b);
     }
     return b.at;
 }
@@ -521,7 +522,8 @@ bool Session::init(std::string& err) {
     if (mtp) {
         const Drafts& d = m_.batch().draft;
         ds_.w = d.w, ds_.hin = d.hin, ds_.cat = d.cat, ds_.x = d.x, ds_.res = d.res, ds_.logits = d.logits, ds_.lp_scr = d.lp_scr, ds_.screen = d.screen;
-        lay_draft_own(ds_, b);
+        lay_draft_own(ds_, g_.n_embd, b);
+        ds_.lp = (float*) (ds_.io + Drafts::kScores);
     }
     gs_ = o.gs, gs_win_ = o.gs_win, gconv_ = o.gconv, rec_in_ = o.rec_in, rec_conv_ = o.rec_conv, rec_ab_ = o.rec_ab;
     gs_floats_ = (size_t) g_.gdp_layers() * g_.gdp.heads * kGdpV * kGdpK;
@@ -535,13 +537,13 @@ bool Session::init(std::string& err) {
     io_h_ = (int32_t*) h;
     pick_h_ = io_h_ + (size_t) kStage * 3 * w_.R;
     if (m_.mtp()) {
-        if (cudaHostAlloc(&h, 64 * 4 + (size_t) kMaxDrafts * bk::kLogprobStride * 4, cudaHostAllocDefault) != cudaSuccess) {
+        if (cudaHostAlloc(&h, Drafts::kBytes, cudaHostAllocDefault) != cudaSuccess) {
             err = "cannot pin the drafter's staging";
             return false;
         }
         pinned_.push_back(h);
         ds_.io_h = (int32_t*) h;
-        ds_.lp_h = (float*) h + 64;
+        ds_.lp_h = (float*) (ds_.io_h + Drafts::kScores);
     }
     draws_.init(g_.n_vocab, [this](size_t bytes) {
         bool k = true;
@@ -564,7 +566,7 @@ int64_t Session::keys_of(int64_t last) const {
 
 // The last window's first `kept` rows (its position says how many) into the kept DeltaProduct states, and the MTP
 // block's caches of the positions whose next token is now known.
-bool Session::settle(int64_t pos, std::string& err) {
+bool Session::settle(int64_t pos, std::string& err, int32_t anchor, bool* prepared) {
     if (m_.tp2()) return settle_tp2(pos, err);
     if (pos == 0) {   // a new conversation
         batch_logits_ = nullptr;
@@ -615,6 +617,25 @@ bool Session::settle(int64_t pos, std::string& err) {
         drain.st = side_;
     }
     try {
+        // Publish the solo MTP input before the independent state update. Its event lets
+        // the helper run beside the commit without capturing a session's history pointers.
+        int staged = 0;
+        const uint8_t* local_anchor = nullptr;
+        if (anchor >= 0 && m_.stripe && m_.stripe->share_history(win_rows_) && !win_inplace_ &&
+            win_row0_ == 0 && !batch_logits_ && segs_.empty() && !m_.batch().hist.on &&
+            from < to && to - from <= w_.R && (n < win_rows_ || !graphs_.empty())) {
+            const size_t first = (size_t) (from + 1 - win_pos_);
+            const int history = int(to - from);
+            const int inputs = mtp_inputs(w_, from, history, win_tok_.data() + first, h_last_ + first * g_.n_embd,
+                                          prepared ? anchor : -1, /*allow_local_anchor=*/true);
+            bk::native_quantize_q8_1(w_.proj, w_.xq, 2 * g_.n_embd, inputs, stream_);
+            // A full peer transfer leaves the last input on the primary. Its codes
+            // survive the state commit, which only touches the recurrent buffers.
+            staged = m_.stripe->share_history(inputs) ? inputs : history;
+            if (inputs > staged)
+                local_anchor = static_cast<const uint8_t*>(w_.xq) + bk::native_q8_1_bytes(2 * g_.n_embd, history);
+            m_.stripe->publish_history(w_.xq, staged, stream_);
+        }
         if (n < win_rows_ && stride > kRows) {
             // The multi-layer replay uses the batch stride. Replay a wider partial record one layer at a time.
             const size_t sf = (size_t) gs.heads * kGdpV * kGdpK;
@@ -642,8 +663,15 @@ bool Session::settle(int64_t pos, std::string& err) {
                 // State i predicts token i+1. The previous state sits immediately before the window's taps.
                 const size_t first = (size_t) (from + 1 - win_pos_);
                 const float* h = h_last_ + first * g_.n_embd;
-                if (!history_queue(from, (int) (to - from), win_tok_.data() + first, h) &&
-                    !mtp_history(w_, from, (int) (to - from), win_tok_.data() + first, h, err)) {
+                if (local_anchor) {
+                    // Queue the independent column before project_history joins the peer.
+                    const Mx8& eh = m_.mtp()->eh;
+                    bk::native_mxfp8_mmvq(eh.w, local_anchor, ds_.second_row, (int) eh.K, (int) eh.rows, 1, stream_);
+                    *prepared = true;
+                }
+                if (staged) m_.stripe->project_history(w_.xf, staged, stream_);
+                if ((staged || !history_queue(from, (int) (to - from), win_tok_.data() + first, h)) &&
+                    !mtp_history(w_, from, (int) (to - from), win_tok_.data() + first, h, err, anchor, prepared, staged)) {
                     stale_ = true;
                     return false;
                 }

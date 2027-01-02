@@ -178,6 +178,19 @@ void ExpertTier::issue_peer(int layer, int pieces) {
     // the slot's bytes out first, then the incoming expert's in: the stream keeps the order
     const auto piece = [&](PeerMove& m) {
         core::PeerExperts& p = *peers_[(size_t) m.card];
+        // Only skip the outgoing copy. The incoming mark still fences publication of both homes.
+        if (!m.out_off && !peer_backing_.empty()) {
+            const size_t base = (size_t) m.layer * n_expert_;
+            const RetainedHome& out = peer_backing_[base + m.out];
+            const int32_t source = ram_idx_[base + m.in];
+            if (source < 0 || out.place < 0 || peer_backing_[base + m.in].place >= 0 ||
+                source == out.place || source == m.place || out.place == m.place) {
+                basalt::log::error(s_.area.c_str(), "invalid peer RAM places in layer %d", m.layer);
+                tier_failed_ = true;
+                return;
+            }
+            if (out.ready) m.out_off = m.out_bytes;
+        }
         if (m.out_off < m.out_bytes) {
             if (fail(m, "slot out", p.slot_out(m.slot, m.to, m.out_off, std::min(P, m.out_bytes - m.out_off)))) return;
             m.out_off += P;

@@ -46,69 +46,154 @@ __device__ __forceinline__ unsigned all_columns(unsigned word) {
 
 // Sparse paired MXFP8 GEMV for 1..4 columns (K a multiple of 512, M = 3072): skips every weight pair whose
 // Q8_1 activation bytes are zero across all live columns while preserving exact dense accumulation order.
-template <int K>
-__global__ void __launch_bounds__(512, 2)
-pair_down(const unsigned char* __restrict__ w, const unsigned* __restrict__ x, float* __restrict__ y, int t_count) {
+// Adjacent tiles share activation fragments and masks. One physical warp then owns
+// each of the 32 chains, with one accumulator per tile instead of two chains for one tile.
+template <int K, int Tiles = 1>
+__global__ void __launch_bounds__(Tiles == 1 ? 512 : 1024, Tiles == 1 ? 2 : 1)
+pair_down(const unsigned char* w, const unsigned* x, float* __restrict__ y, int t_count) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-    __shared__ float partial[16 * 128];
+    static_assert(Tiles == 1 || Tiles == 2 || (Tiles == 3 && K == 4096));
+    constexpr int warps = Tiles == 1 ? 16 : 32;
+    constexpr int pitch = Tiles == 1 ? 128 : 64 * Tiles + 4;
+    static_assert(K % (32 * warps) == 0);
+    __shared__ __align__(16) float partial[warps * pitch];
     pdl_launch_dependents();
-    pdl_wait();
     constexpr int nb = K / 32;
     constexpr int M = 3072;
     const int r = blockIdx.x;
     const int tid = threadIdx.x, wp = tid / 32, lane = tid % 32, g = lane / 4, t = lane % 4;
+    constexpr int tile_bytes = nb * 528;
+    const unsigned char* base = w + (size_t) r * Tiles * tile_bytes;
+    const unsigned* tile = reinterpret_cast<const unsigned*>(base) + 8 * t + g;
+    const unsigned short* sc = reinterpret_cast<const unsigned short*>(base + (size_t) nb * 512) + g;
+    if constexpr (Tiles == 3) {
+        // Hint only the contiguous scale tails. The code sectors depend on the
+        // live activation mask, and all loads stay after the grid dependency.
+        if (wp < Tiles && lane < nb * 16 / 128)
+            asm volatile("prefetch.global.L2 [%0];" :: "l"(base + wp * tile_bytes + nb * 512 + lane * 128));
+    }
+    pdl_wait();
+    // Lane t in each quad holds the scale pair for pass t. Use coherent reads
+    // here and for X so the compiler cannot hoist loads through the wait.
+    unsigned staged[Tiles];
+    if constexpr (Tiles == 3) {
+        static_assert(nb == 4 * warps);
+#pragma unroll
+        for (int h = 0; h < Tiles; ++h)
+            staged[h] = mx_input<true>(sc + h * (tile_bytes / 2) + 8 * (wp + warps * t));
+    }
     const int c = g % 4 < t_count ? g % 4 : 0;
     const unsigned* xg = x + 9 * nb * c;
     const unsigned* x0 = x + 9 * nb * (t * 2 < t_count ? t * 2 : 0);
     const unsigned* x1 = x + 9 * nb * (t * 2 + 1 < t_count ? t * 2 + 1 : 0);
-    const unsigned char* base = w + (size_t) r * nb * 528;
-    const unsigned* tile = reinterpret_cast<const unsigned*>(base) + 8 * t + g;
-    const unsigned short* sc = reinterpret_cast<const unsigned short*>(base + (size_t) nb * 512) + g;
     constexpr float zero[4] = {};
-    float acc[2][4] = {};
-#pragma unroll 2
-    for (int i = 0; i < nb / 16; ++i) {
-        const int u = wp + 16 * i;
-        const unsigned lo = __ldg(xg + u * 9 + 1 + t), hi = __ldg(xg + u * 9 + 5 + t);
+    float acc[Tiles == 1 ? 2 : Tiles][4] = {};
+    constexpr int kUnroll = Tiles == 3 ? 1 : 2;
+#pragma unroll kUnroll
+    for (int i = 0; i < nb / warps; ++i) {
+        const int u = wp + warps * i;
+        const unsigned lo = mx_input<Tiles != 1>(xg + u * 9 + 1 + t);
+        const unsigned hi = mx_input<Tiles != 1>(xg + u * 9 + 5 + t);
         const unsigned ml = all_columns(lo), mh = all_columns(hi);
-        const unsigned s = __ldg(sc + 8 * u);
-        const unsigned* p = tile + 128 * u;
-        const unsigned a = conditional_word(p, ml & 65535u);
-        const unsigned b = conditional_word(p + 32, ml >> 16);
-        const unsigned d = conditional_word(p + 64, mh & 65535u);
-        const unsigned e = conditional_word(p + 96, mh >> 16);
-        const float dx0 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const uint16_t*>(x0 + u * 9))));
-        const float dx1 = __half2float(__ushort_as_half(__ldg(reinterpret_cast<const uint16_t*>(x1 + u * 9))));
-        const float dw0 = mxmma::ue8m0_f32(s & 255u), dw1 = mxmma::ue8m0_f32(s >> 8);
-        unsigned a0[4] = {mxmma::e4m3x2_half2(a), mxmma::e4m3x2_half2(a >> 16), mxmma::e4m3x2_half2(b),
-                          mxmma::e4m3x2_half2(b >> 16)};
-        unsigned a1[4] = {mxmma::e4m3x2_half2(d), mxmma::e4m3x2_half2(d >> 16), mxmma::e4m3x2_half2(e),
-                          mxmma::e4m3x2_half2(e >> 16)};
+        const float dx0 = __half2float(__ushort_as_half(mx_input<Tiles != 1>(reinterpret_cast<const uint16_t*>(x0 + u * 9))));
+        const float dx1 = __half2float(__ushort_as_half(mx_input<Tiles != 1>(reinterpret_cast<const uint16_t*>(x1 + u * 9))));
         unsigned b00, b01, b10, b11;
         mxmma::s8x4_half2(lo, b00, b01);
         mxmma::s8x4_half2(hi, b10, b11);
-        float dot[4];
-        mxmma::mma_f16_k16(dot, a0, b00, b01, zero);
-        mxmma::mma_f16_k16(dot, a1, b10, b11, dot);
-        acc[i % 2][0] = __fmaf_rn(__fmul_rn(dx0, dw0), dot[0], acc[i % 2][0]);
-        acc[i % 2][1] = __fmaf_rn(__fmul_rn(dx1, dw0), dot[1], acc[i % 2][1]);
-        acc[i % 2][2] = __fmaf_rn(__fmul_rn(dx0, dw1), dot[2], acc[i % 2][2]);
-        acc[i % 2][3] = __fmaf_rn(__fmul_rn(dx1, dw1), dot[3], acc[i % 2][3]);
-    }
 #pragma unroll
-    for (int q = 0; q < 4; ++q) {
-        const int idx = (t * 2 + (q & 1)) * 16 + (q / 2) * 8 + g;
-        partial[wp * 128 + (idx ^ ((idx >> 2) & 24))] = __fadd_rn(acc[0][q], acc[1][q]);
+        for (int h = 0; h < Tiles; ++h) {
+            unsigned s;
+            if constexpr (Tiles == 3) s = __shfl_sync(0xffffffffu, staged[h], i, 4);
+            else s = __ldg(sc + h * (tile_bytes / 2) + 8 * u);
+            const unsigned* p = tile + h * (tile_bytes / 4) + 128 * u;
+            const unsigned a = conditional_word(p, ml & 65535u);
+            const unsigned b = conditional_word(p + 32, ml >> 16);
+            const unsigned d = conditional_word(p + 64, mh & 65535u);
+            const unsigned e = conditional_word(p + 96, mh >> 16);
+            const float dw0 = mxmma::ue8m0_f32(s & 255u), dw1 = mxmma::ue8m0_f32(s >> 8);
+            unsigned a0[4] = {mxmma::e4m3x2_half2(a), mxmma::e4m3x2_half2(a >> 16), mxmma::e4m3x2_half2(b),
+                              mxmma::e4m3x2_half2(b >> 16)};
+            unsigned a1[4] = {mxmma::e4m3x2_half2(d), mxmma::e4m3x2_half2(d >> 16), mxmma::e4m3x2_half2(e),
+                              mxmma::e4m3x2_half2(e >> 16)};
+            float dot[4];
+            mxmma::mma_f16_k16(dot, a0, b00, b01, zero);
+            mxmma::mma_f16_k16(dot, a1, b10, b11, dot);
+            float* v = acc[Tiles == 1 ? i % 2 : h];
+            v[0] = __fmaf_rn(__fmul_rn(dx0, dw0), dot[0], v[0]);
+            v[1] = __fmaf_rn(__fmul_rn(dx1, dw0), dot[1], v[1]);
+            v[2] = __fmaf_rn(__fmul_rn(dx0, dw1), dot[2], v[2]);
+            v[3] = __fmaf_rn(__fmul_rn(dx1, dw1), dot[3], v[3]);
+        }
     }
-    __syncthreads();
-    if (tid < t_count * 16) {
-        const float* p = partial + (tid ^ ((tid >> 2) & 24));
-        float z[8];
+    if constexpr (Tiles == 3) {
+        // Store rows g and g+8 together. Column order 0,2,1,3 lets the two active
+        // lanes in each quad write disjoint banks. Pitch skews reads by two pairs.
+        if (t < 2) {
 #pragma unroll
-        for (int j = 0; j < 8; ++j) z[j] = __fadd_rn(p[j * 128], p[(j + 8) * 128]);
-        const float l = __fadd_rn(__fadd_rn(z[0], z[4]), __fadd_rn(z[2], z[6]));
-        const float h = __fadd_rn(__fadd_rn(z[1], z[5]), __fadd_rn(z[3], z[7]));
-        y[(size_t) (tid / 16) * M + 16 * r + (tid % 16)] = __fadd_rn(l, h);
+            for (int h = 0; h < Tiles; ++h) {
+                auto* p = reinterpret_cast<float2*>(partial + wp * pitch + h * 64 + t * 16 + 2 * g);
+                p[0] = make_float2(acc[h][0], acc[h][2]);
+                p[16] = make_float2(acc[h][1], acc[h][3]);
+            }
+        }
+        __syncthreads();
+        const int idx = tid / 8, col = (idx / 8 % 2) * 2 + (idx / 16 % 2);
+        if (idx < Tiles * 32 && col < t_count) {
+            // Eight lanes per row pair. Both rows keep the (0+2)+(1+3) chain
+            // fold and the same 4,2,1 logical warp tree as the two-tile case.
+            const auto* p = reinterpret_cast<const float2*>(partial + (tid % 8) * pitch + 2 * idx);
+            constexpr int stride = 8 * pitch / 2;
+            const float2 c0 = p[0], c1 = p[stride], c2 = p[2 * stride], c3 = p[3 * stride];
+            float lo = __fadd_rn(__fadd_rn(c0.x, c2.x), __fadd_rn(c1.x, c3.x));
+            float hi = __fadd_rn(__fadd_rn(c0.y, c2.y), __fadd_rn(c1.y, c3.y));
+#pragma unroll
+            for (int step = 4; step; step >>= 1) {
+                lo = __fadd_rn(lo, __shfl_xor_sync(0xffffffffu, lo, step, 8));
+                hi = __fadd_rn(hi, __shfl_xor_sync(0xffffffffu, hi, step, 8));
+            }
+            if (tid % 8 == 0) {
+                float* out = y + col * M + 48 * r + 16 * (idx / 32) + idx % 8;
+                out[0] = lo;
+                out[8] = hi;
+            }
+        }
+    } else if constexpr (Tiles == 2) {
+        // Four outputs per store. The second column pair swaps the two groups of four
+        // so the active lanes write disjoint banks. The extra four words skew warp reads.
+        if (t < 2) {
+            auto* p = reinterpret_cast<float4*>(partial + wp * pitch + t * 64 + 4 * (g ^ (t * 4)));
+            p[0] = make_float4(acc[0][0], acc[0][2], acc[1][0], acc[1][2]);
+            p[8] = make_float4(acc[0][1], acc[0][3], acc[1][1], acc[1][3]);
+        }
+        __syncthreads();
+        const int idx = tid / 8, col = idx / 32;
+        if (col < t_count) {
+            // Eight lanes per result. Fold (0+2)+(1+3) before the logical warp tree.
+            const float* p = partial + (tid % 8) * pitch + idx;
+            const float even = __fadd_rn(p[0], p[16 * pitch]);
+            const float odd = __fadd_rn(p[8 * pitch], p[24 * pitch]);
+            float v = __fadd_rn(even, odd);
+#pragma unroll
+            for (int d = 4; d; d >>= 1) v = __fadd_rn(v, __shfl_xor_sync(0xffffffffu, v, d));
+            const int row = (idx % 4) * 8 + ((idx / 4 % 8) ^ (col / 2 * 4));
+            if (tid % 8 == 0) y[col * M + 32 * r + row] = v;
+        }
+    } else {
+#pragma unroll
+        for (int q = 0; q < 4; ++q) {
+            const int idx = (t * 2 + (q & 1)) * 16 + (q / 2) * 8 + g;
+            partial[wp * 128 + (idx ^ ((idx >> 2) & 24))] = __fadd_rn(acc[0][q], acc[1][q]);
+        }
+        __syncthreads();
+        if (tid < t_count * 16) {
+            const float* p = partial + (tid ^ ((tid >> 2) & 24));
+            float z[8];
+#pragma unroll
+            for (int j = 0; j < 8; ++j) z[j] = __fadd_rn(p[j * 128], p[(j + 8) * 128]);
+            const float l = __fadd_rn(__fadd_rn(z[0], z[4]), __fadd_rn(z[2], z[6]));
+            const float h = __fadd_rn(__fadd_rn(z[1], z[5]), __fadd_rn(z[3], z[7]));
+            y[(size_t) (tid / 16) * M + 16 * r + (tid % 16)] = __fadd_rn(l, h);
+        }
     }
 #else
     (void) w; (void) x; (void) y; (void) t_count;

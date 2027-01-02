@@ -1,4 +1,5 @@
 // tests/core/tier_policy_test.cpp - the tier admission and placement rules on synthetic id streams.
+#include "basalt/core/expert_tier_retained.hpp"
 #include "basalt/core/ram_classes.hpp"
 #include "basalt/core/tier_policy.hpp"
 
@@ -18,6 +19,36 @@ static int g_fail = 0;
             ++g_fail;                                                     \
         }                                                                 \
     } while (0)
+
+// Two peer homes (one seeded), two RAM homes and the swap destination. Rotate every
+// ownership role, including an incoming transfer whose bytes cannot be retained.
+static constexpr bool check_retained_homes() {
+    basalt::core::RetainedHome homes[4] = {{3, true}, {4, false}};
+    int32_t ram[4] = {-1, -1, 0, 1};
+    int32_t bytes[5] = {2, 3, -1, 0, -1};
+    int32_t free = 2;
+    for (int step = 0; step < 64; ++step) {
+        const int out = step % 4, in = (step + 2) % 4;
+        const bool from_ram = step % 7 != 3;
+        if (!homes[out].ready) bytes[free] = out;
+        if (ram[out] != -1 || ram[in] < 0 || homes[in].place != -1) return false;
+        const int32_t source = ram[in];
+        free = homes[out].land(free, ram[out], homes[in], source, from_ram);
+        ram[in] = -1;
+        if (homes[in].place != source || homes[in].ready != from_ram || homes[out].ready) return false;
+        if (free < 0 || free >= 5) return false;
+        unsigned used = 1u << free;
+        for (int e = 0; e < 4; ++e) {
+            if ((ram[e] >= 0) == (homes[e].place >= 0)) return false;
+            const int32_t place = ram[e] >= 0 ? ram[e] : homes[e].place;
+            if (place >= 5 || (used & (1u << place))) return false;
+            used |= 1u << place;
+            if ((ram[e] >= 0 || homes[e].ready) && bytes[place] != e) return false;
+        }
+    }
+    return true;
+}
+static_assert(check_retained_homes());
 
 static void check_ram_victims() {
     const Homes spill{30, 0, 55, 299};
