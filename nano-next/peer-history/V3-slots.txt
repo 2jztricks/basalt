@@ -1,0 +1,32 @@
+solo: 480 tokens; 18 batch runs
+GREEDY IDENTICAL
+round 0, session:window x rows: 0:0x1 1:0x2: identical
+round 0, session:window x rows: 1:1x3 0:1x2: identical
+round 0, session:window x rows: 0:2x3 1:2x1: identical
+round 1, session:window x rows: 0:3x1 1:3x2: identical
+round 1, session:window x rows: 1:4x3 0:4x2: identical
+round 1, session:window x rows: 0:5x3 1:5x1: identical
+round 2, session:window x rows: 0:6x1 1:6x2: identical
+round 2, session:window x rows: 1:7x3 0:7x2: identical
+round 2, session:window x rows: 0:8x3 1:8x1: identical
+round 3, session:window x rows: 0:9x1 1:9x2: identical
+round 3, session:window x rows: 1:10x3 0:10x2: identical
+round 3, session:window x rows: 0:11x3 1:11x1: identical
+round 4, session:window x rows: 0:12x1 1:12x2: identical
+round 4, session:window x rows: 1:13x3 0:13x2: identical
+round 4, session:window x rows: 0:14x3 1:14x1: identical
+round 5, session:window x rows: 0:15x1 1:15x2: identical
+round 5, session:window x rows: 1:16x3 0:16x2: identical
+round 5, session:window x rows: 0:17x3 1:17x1: identical
+round 6, session:window x rows: 0:18x1 1:18x2: identical
+round 6, session:window x rows: 1:19x3 0:19x2: identical
+round 6, session:window x rows: 0:20x3 1:20x1: identical
+round 7, session:window x rows: 0:21x1 1:21x2: identical
+round 7, session:window x rows: 1:22x3 0:22x2: identical
+round 7, session:window x rows: 0:23x3 1:23x1: identical
+round 8, session:window x rows: 0:24x4 1:24x4: identical
+round 9, session:window x rows: 1:25x4 0:25x4: identical
+batch check: 52 windows compared, 0 differ, 0 not repeatable alone, 0 differ in the staged pass, 0 differ in the overlapped pass, 0 differ in the control pass: PASSED
+session copy current source to slot 1: 8 rows identical
+session copy advanced source to slot 1: 8 rows identical
+session copy check: 2 copies, 16 greedy/logit/native-logprob rows identical, max |d_logprob|=0: PASSED
