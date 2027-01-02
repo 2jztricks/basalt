@@ -1,0 +1,737 @@
+{
+  "requests": [
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call the function exactly once with the following JSON arguments. Preserve all repetitions and their order. No commentary.\n{\"ticket\":73082}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_ticket",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "ticket": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "ticket"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96160,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call the function exactly once with the following JSON arguments. Preserve all repetitions and their order. No commentary.\n{\"asset_id\":\"00743\",\"draft\":false,\"revision\":16}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_asset",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "draft": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "asset_id",
+                "revision",
+                "draft"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96161,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Κάλεσε μία φορά τη συνάρτηση με τα παρακάτω ορίσματα, ακριβώς όπως δίνονται. Διατήρησε τη σειρά και τις επαναλήψεις. Χωρίς σχόλια.\n{\"active\":true,\"city\":\"Άγιος Νικόλαος\",\"title\":\"Φάρος στη βροχή\"}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "store_caption",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "city": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "title",
+                "city",
+                "active"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96162,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call the function exactly once with the following JSON arguments. Preserve all repetitions and their order. No commentary.\n{\"text\":\"Line \\\"one\\\"\\nΔύο λέξεις\\tlogs\\\\cache\\\\samples\"}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "set_note",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96163,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call the function exactly once with the following JSON arguments. Preserve all repetitions and their order. No commentary.\n{\"dry_run\":true,\"pairs\":[{\"new\":\"keep\",\"old\":\"save\"},{\"new\":\"keep_as\",\"old\":\"save_as\"},{\"new\":\"keep_as_copy\",\"old\":\"save_as_copy\"}]}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "move_fields",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "pairs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "old": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "old",
+                      "new"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "dry_run": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "pairs",
+                "dry_run"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96164,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Κάλεσε μία φορά τη συνάρτηση με τα παρακάτω ορίσματα, ακριβώς όπως δίνονται. Διατήρησε τη σειρά και τις επαναλήψεις. Χωρίς σχόλια.\n{\"keys\":[\"x\",\"x\",\"y\"],\"left\":{\"count\":1,\"name\":\"όνομα\"},\"right\":{\"count\":0,\"name\":\"επώνυμο\"}}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "compare_items",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "left": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "count"
+                  ],
+                  "additionalProperties": false
+                },
+                "right": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "count"
+                  ],
+                  "additionalProperties": false
+                },
+                "keys": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "left",
+                "right",
+                "keys"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96165,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call the function exactly once with the following JSON arguments. Preserve all repetitions and their order. No commentary.\n{\"entries\":[\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\",\"ABC\",\"BCA\",\"CAB\",\"ACB\"]}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "queue_codes",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "entries"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96166,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    },
+    {
+      "model": "breadchonk-v4",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Call the function exactly once with the following JSON arguments. Preserve all repetitions and their order. No commentary.\n{\"values\":[17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11,17,63,29,53,71,43,97,11]}"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "record_values",
+            "description": "Accept synthetic test data.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "required": [
+                "values"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "temperature": 0,
+      "seed": 96167,
+      "stream": false,
+      "store": false,
+      "reasoning_effort": "none",
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      },
+      "max_tokens": 1024
+    }
+  ],
+  "runs": [
+    {
+      "leg": "V1",
+      "results": [
+        {
+          "expected": "read_ticket",
+          "name": "read_ticket",
+          "request_sha": "742490d140a838f8e1d5e1fcfcf21c83c7773ab8ea1ac88bd6b2ac7c4b72a740",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "673a5ab771a18aa4a01585bde316711720f662ca65c97fc90921e2d57ae87a51"
+        },
+        {
+          "expected": "get_asset",
+          "name": "get_asset",
+          "request_sha": "0638876fd18f4f8d96c8459953f3aa3947d4080f3c4f72d5cf7d517b5d45c08b",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "49d576ecf94051669f747f3132c758b8b650a866f187c1b3374b99af408dff22"
+        },
+        {
+          "expected": "store_caption",
+          "name": "store_caption",
+          "request_sha": "9cdd239b40a48b0ab8bdd0e67b30f8e7574b4c7cc476f3deea1773a5c31ac94e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "ad0ab674dfcfcc1caa207c3630c887c9da587f95d3335aad4b486e8bb87e7b42"
+        },
+        {
+          "expected": "set_note",
+          "name": "set_note",
+          "request_sha": "dd69d052947b98e6ff306790962627f0488646d657be25aa3b5ff9f620deb53e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "57d93168210e933545571a7ddc43f8bad5b99f03785f9efce11c43a1c4d942e2"
+        },
+        {
+          "expected": "move_fields",
+          "name": "move_fields",
+          "request_sha": "d7f954ed44d261172e9421350e2c497e9ed352c95eea795f1588ffdfa2388f5e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "580e8662cafd42c00d0ad92f9474fc7cc1a33d587578f1b12e95fc1958a1b532"
+        },
+        {
+          "expected": "compare_items",
+          "name": "compare_items",
+          "request_sha": "66ae2e633cae5071f5a182f61b1119871bbdea5fbe3c9acae7588d57a8b14eda",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "64a5ebec0187780378cda269f0fce5814c5570ea08ea18193b5815bc383538fb"
+        },
+        {
+          "expected": "queue_codes",
+          "name": "queue_codes",
+          "request_sha": "2c6400cba12bbc6dabf41713435aa2bf1be8245979cb612cb4acf0680f6b883a",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "607f84cf382f0e42239a0ede5f1c463133e0c914bb5015e6877a8f357cdc106a"
+        },
+        {
+          "expected": "record_values",
+          "name": null,
+          "request_sha": "139230b13503196c482983bed74747c76158c84ecf0e76e414cbf45e2cabad4e",
+          "count": 0,
+          "argument_match": false,
+          "valid": false,
+          "finish": "length",
+          "argument_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "leg": "W1",
+      "results": [
+        {
+          "expected": "read_ticket",
+          "name": "read_ticket",
+          "request_sha": "742490d140a838f8e1d5e1fcfcf21c83c7773ab8ea1ac88bd6b2ac7c4b72a740",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "673a5ab771a18aa4a01585bde316711720f662ca65c97fc90921e2d57ae87a51"
+        },
+        {
+          "expected": "get_asset",
+          "name": "get_asset",
+          "request_sha": "0638876fd18f4f8d96c8459953f3aa3947d4080f3c4f72d5cf7d517b5d45c08b",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "49d576ecf94051669f747f3132c758b8b650a866f187c1b3374b99af408dff22"
+        },
+        {
+          "expected": "store_caption",
+          "name": "store_caption",
+          "request_sha": "9cdd239b40a48b0ab8bdd0e67b30f8e7574b4c7cc476f3deea1773a5c31ac94e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "ad0ab674dfcfcc1caa207c3630c887c9da587f95d3335aad4b486e8bb87e7b42"
+        },
+        {
+          "expected": "set_note",
+          "name": "set_note",
+          "request_sha": "dd69d052947b98e6ff306790962627f0488646d657be25aa3b5ff9f620deb53e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "57d93168210e933545571a7ddc43f8bad5b99f03785f9efce11c43a1c4d942e2"
+        },
+        {
+          "expected": "move_fields",
+          "name": "move_fields",
+          "request_sha": "d7f954ed44d261172e9421350e2c497e9ed352c95eea795f1588ffdfa2388f5e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "580e8662cafd42c00d0ad92f9474fc7cc1a33d587578f1b12e95fc1958a1b532"
+        },
+        {
+          "expected": "compare_items",
+          "name": "compare_items",
+          "request_sha": "66ae2e633cae5071f5a182f61b1119871bbdea5fbe3c9acae7588d57a8b14eda",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "64a5ebec0187780378cda269f0fce5814c5570ea08ea18193b5815bc383538fb"
+        },
+        {
+          "expected": "queue_codes",
+          "name": "queue_codes",
+          "request_sha": "2c6400cba12bbc6dabf41713435aa2bf1be8245979cb612cb4acf0680f6b883a",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "607f84cf382f0e42239a0ede5f1c463133e0c914bb5015e6877a8f357cdc106a"
+        },
+        {
+          "expected": "record_values",
+          "name": null,
+          "request_sha": "139230b13503196c482983bed74747c76158c84ecf0e76e414cbf45e2cabad4e",
+          "count": 0,
+          "argument_match": false,
+          "valid": false,
+          "finish": "length",
+          "argument_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "leg": "W2",
+      "results": [
+        {
+          "expected": "read_ticket",
+          "name": "read_ticket",
+          "request_sha": "742490d140a838f8e1d5e1fcfcf21c83c7773ab8ea1ac88bd6b2ac7c4b72a740",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "673a5ab771a18aa4a01585bde316711720f662ca65c97fc90921e2d57ae87a51"
+        },
+        {
+          "expected": "get_asset",
+          "name": "get_asset",
+          "request_sha": "0638876fd18f4f8d96c8459953f3aa3947d4080f3c4f72d5cf7d517b5d45c08b",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "49d576ecf94051669f747f3132c758b8b650a866f187c1b3374b99af408dff22"
+        },
+        {
+          "expected": "store_caption",
+          "name": "store_caption",
+          "request_sha": "9cdd239b40a48b0ab8bdd0e67b30f8e7574b4c7cc476f3deea1773a5c31ac94e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "ad0ab674dfcfcc1caa207c3630c887c9da587f95d3335aad4b486e8bb87e7b42"
+        },
+        {
+          "expected": "set_note",
+          "name": "set_note",
+          "request_sha": "dd69d052947b98e6ff306790962627f0488646d657be25aa3b5ff9f620deb53e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "57d93168210e933545571a7ddc43f8bad5b99f03785f9efce11c43a1c4d942e2"
+        },
+        {
+          "expected": "move_fields",
+          "name": "move_fields",
+          "request_sha": "d7f954ed44d261172e9421350e2c497e9ed352c95eea795f1588ffdfa2388f5e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "580e8662cafd42c00d0ad92f9474fc7cc1a33d587578f1b12e95fc1958a1b532"
+        },
+        {
+          "expected": "compare_items",
+          "name": "compare_items",
+          "request_sha": "66ae2e633cae5071f5a182f61b1119871bbdea5fbe3c9acae7588d57a8b14eda",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "64a5ebec0187780378cda269f0fce5814c5570ea08ea18193b5815bc383538fb"
+        },
+        {
+          "expected": "queue_codes",
+          "name": "queue_codes",
+          "request_sha": "2c6400cba12bbc6dabf41713435aa2bf1be8245979cb612cb4acf0680f6b883a",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "607f84cf382f0e42239a0ede5f1c463133e0c914bb5015e6877a8f357cdc106a"
+        },
+        {
+          "expected": "record_values",
+          "name": null,
+          "request_sha": "139230b13503196c482983bed74747c76158c84ecf0e76e414cbf45e2cabad4e",
+          "count": 0,
+          "argument_match": false,
+          "valid": false,
+          "finish": "length",
+          "argument_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    {
+      "leg": "V2",
+      "results": [
+        {
+          "expected": "read_ticket",
+          "name": "read_ticket",
+          "request_sha": "742490d140a838f8e1d5e1fcfcf21c83c7773ab8ea1ac88bd6b2ac7c4b72a740",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "673a5ab771a18aa4a01585bde316711720f662ca65c97fc90921e2d57ae87a51"
+        },
+        {
+          "expected": "get_asset",
+          "name": "get_asset",
+          "request_sha": "0638876fd18f4f8d96c8459953f3aa3947d4080f3c4f72d5cf7d517b5d45c08b",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "49d576ecf94051669f747f3132c758b8b650a866f187c1b3374b99af408dff22"
+        },
+        {
+          "expected": "store_caption",
+          "name": "store_caption",
+          "request_sha": "9cdd239b40a48b0ab8bdd0e67b30f8e7574b4c7cc476f3deea1773a5c31ac94e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "ad0ab674dfcfcc1caa207c3630c887c9da587f95d3335aad4b486e8bb87e7b42"
+        },
+        {
+          "expected": "set_note",
+          "name": "set_note",
+          "request_sha": "dd69d052947b98e6ff306790962627f0488646d657be25aa3b5ff9f620deb53e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "57d93168210e933545571a7ddc43f8bad5b99f03785f9efce11c43a1c4d942e2"
+        },
+        {
+          "expected": "move_fields",
+          "name": "move_fields",
+          "request_sha": "d7f954ed44d261172e9421350e2c497e9ed352c95eea795f1588ffdfa2388f5e",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "580e8662cafd42c00d0ad92f9474fc7cc1a33d587578f1b12e95fc1958a1b532"
+        },
+        {
+          "expected": "compare_items",
+          "name": "compare_items",
+          "request_sha": "66ae2e633cae5071f5a182f61b1119871bbdea5fbe3c9acae7588d57a8b14eda",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "64a5ebec0187780378cda269f0fce5814c5570ea08ea18193b5815bc383538fb"
+        },
+        {
+          "expected": "queue_codes",
+          "name": "queue_codes",
+          "request_sha": "2c6400cba12bbc6dabf41713435aa2bf1be8245979cb612cb4acf0680f6b883a",
+          "count": 1,
+          "argument_match": true,
+          "valid": true,
+          "finish": "tool_calls",
+          "argument_sha256": "607f84cf382f0e42239a0ede5f1c463133e0c914bb5015e6877a8f357cdc106a"
+        },
+        {
+          "expected": "record_values",
+          "name": null,
+          "request_sha": "139230b13503196c482983bed74747c76158c84ecf0e76e414cbf45e2cabad4e",
+          "count": 0,
+          "argument_match": false,
+          "valid": false,
+          "finish": "length",
+          "argument_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "engine_version": "0.12.0",
+  "commit": "7d256eb048",
+  "build_type": "Release",
+  "cuda_toolkit": "13.0.88",
+  "power_limit": "360 W",
+  "repetitions": 1,
+  "seed": "897",
+  "driver": "620.70.06",
+  "cuda_driver": "13.5",
+  "gpus": [
+    {
+      "name": "NVIDIA GeForce RTX 5080",
+      "power_limit_w": 360,
+      "power_max_w": 400,
+      "sm_mhz": 2880,
+      "mem_mhz": 15001
+    },
+    {
+      "name": "NVIDIA GeForce RTX 5060 Ti",
+      "power_limit_w": 180,
+      "power_max_w": 206,
+      "sm_mhz": 2587,
+      "mem_mhz": 14001
+    }
+  ],
+  "model": "BreadChonk-Nano-95B-A7B-v4-MXFP4-MTP.basalt",
+  "engine_info": {
+    "batch_slots": "2",
+    "commit": "7d256eb048",
+    "context": "1048576",
+    "continuous": "1",
+    "engine": "0.12.0",
+    "eos_ids": "2",
+    "expert_slots": "7047",
+    "expert_slots_primary": "2755",
+    "kv": "int8",
+    "left": "1",
+    "logit_bias": "262144",
+    "lookup": "3",
+    "media_cache": "1",
+    "media_references": "1",
+    "mtp_max": "0",
+    "prefill_yield_media": "1",
+    "prefix_min": "2048",
+    "quant": "MXFP4",
+    "ram_experts_mib": "33739",
+    "slot0_solo": "1",
+    "slot_cache": "1",
+    "solo_any_slot": "1",
+    "spec": "4",
+    "spill_bytes": "0",
+    "spill_experts": "0",
+    "spill_total": "14848",
+    "text_prompt": "1"
+  },
+  "peer_tier": "basalt mistral5: peer GPU 1: 4292 experts",
+  "engine_args": "--model BreadChonk-Nano-95B-A7B-v4-MXFP4-MTP.basalt --spec 4 --peer-reserve-mib 1280 --max-running 2 --kv int8 --pool-workers 11 --max-context 1048576 --vram-reserve-mib 512 --ram-reserve-mib 8192 --kv-pool on --gpu 0,1 --gpu-mode peer --draft-log draft.log",
+  "lossy": [],
+  "summary": [
+    {
+      "test": "tg conv",
+      "tok_s_mean": 222.763,
+      "tok_s_stddev": 0,
+      "accept_pct_mean": 55.8932,
+      "draft_len_mean": 1.83137
+    },
+    {
+      "test": "tg struct",
+      "tok_s_mean": 784.396,
+      "tok_s_stddev": 0,
+      "accept_pct_mean": 97.5449,
+      "draft_len_mean": 11.7017
+    },
+    {
+      "test": "tg prose",
+      "tok_s_mean": 205.493,
+      "tok_s_stddev": 0,
+      "accept_pct_mean": 46.4888,
+      "draft_len_mean": 1.47107
+    }
+  ],
+  "results": [
+    {
+      "repetition": 1,
+      "test": "tg conv",
+      "tok_s": 222.763,
+      "tokens": 1200,
+      "decode_ms": 5386.9,
+      "drafted": 1086,
+      "accepted": 607,
+      "acceptance_pct": 55.8932,
+      "tokens_per_pass": 2.02361,
+      "mean_draft_len": 1.83137,
+      "finish": "length",
+      "hit_pct": 80.3497,
+      "hits": 132982,
+      "lookups": 165504,
+      "windows": 593,
+      "mean_t": 2.83137,
+      "tokens_per_window": 2.02361,
+      "ms_per_window": 9.08415,
+      "passes_per_s": 110.082,
+      "mix_verify_ms": 7.44701,
+      "verify_ms_by_t": {
+        "1": 6.108,
+        "2": 6.803,
+        "3": 7.643,
+        "4": 8.874
+      },
+      "window_share_by_t": {
+        "1": 0.0191304,
+        "2": 0.46087,
+        "3": 0.34087,
+        "4": 0.17913
+      },
+      "sm_mhz_after": 2865,
+      "mem_mhz_after": 14801
+    },
+    {
+      "repetition": 1,
+      "test": "tg struct",
+      "tok_s": 784.396,
+      "tokens": 6740,
+      "decode_ms": 8592.6,
+      "drafted": 6354,
+      "accepted": 6198,
+      "acceptance_pct": 97.5449,
+      "tokens_per_pass": 12.4354,
+      "mean_draft_len": 11.7017,
+      "finish": "stop",
+      "hit_pct": 92.2343,
+      "hits": 388003,
+      "lookups": 420671,
+      "windows": 543,
+      "mean_t": 12.7017,
+      "tokens_per_window": 12.4144,
+      "ms_per_window": 15.8243,
+      "passes_per_s": 63.1939,
+      "mix_verify_ms": 8.26894,
+      "verify_ms_by_t": {
+        "1": 20.057,
+        "2": 7.483,
+        "3": 8.647,
+        "4": 7.995
+      },
+      "window_share_by_t": {
+        "1": 0.015873,
+        "2": 0.18254,
+        "3": 0.269841,
+        "4": 0.531746
+      },
+      "sm_mhz_after": 2850,
+      "mem_mhz_after": 14801
+    },
+    {
+      "repetition": 1,
+      "test": "tg prose",
+      "tok_s": 205.493,
+      "tokens": 814,
+      "decode_ms": 3961.2,
+      "drafted": 712,
+      "accepted": 331,
+      "acceptance_pct": 46.4888,
+      "tokens_per_pass": 1.6853,
+      "mean_draft_len": 1.47107,
+      "finish": "stop",
+      "hit_pct": 82.5707,
+      "hits": 100662,
+      "lookups": 121910,
+      "windows": 484,
+      "mean_t": 2.47107,
+      "tokens_per_window": 1.68388,
+      "ms_per_window": 8.1843,
+      "passes_per_s": 122.185,
+      "mix_verify_ms": 7.02688,
+      "verify_ms_by_t": {
+        "1": 6.136,
+        "2": 6.751,
+        "3": 7.369,
+        "4": 7.792
+      },
+      "window_share_by_t": {
+        "1": 0.0124224,
+        "2": 0.575569,
+        "3": 0.343685,
+        "4": 0.068323
+      },
+      "sm_mhz_after": 2850,
+      "mem_mhz_after": 14801
+    }
+  ]
+}
