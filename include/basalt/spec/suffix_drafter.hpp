@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -52,6 +53,19 @@ public:
     static constexpr bool lookup_needs_guard(bool sampled, bool draw_drafts, bool origin_known,
                                              bool origin_drawn) noexcept {
         return sampled && draw_drafts && (!origin_known || origin_drawn);
+    }
+
+    /// Repeated passages in the prompt let the cost policy consider even short matches. Otherwise
+    /// ask for a sustained copy with another long span available before the prompt ends.
+    bool guard_lookup_match(bool sampled, bool draw_drafts, std::optional<bool> drawn, bool require_copy,
+                            size_t generated) const {
+        if (lookup_needs_guard(sampled, draw_drafts, drawn.has_value(), drawn.value_or(true))) return true;
+        if (!sampled || !require_copy) return false;
+        // A slot can append more prompt tokens after sync_and_append, before it emits its first token.
+        const size_t prompt = generated < hist_.size() ? hist_.size() - generated : 0;
+        if (first_repeat_ && first_repeat_ + LONG_ORDER <= prompt) return false;
+        return generated < LONG_ORDER || last_match_ < LONG_ORDER || !cursor_.next ||
+               cursor_.next + LONG_ORDER > prompt;
     }
 
     /// Whether a lookup proposal may replace neural drafts when `allow_override` is false.
@@ -136,6 +150,7 @@ private:
     static constexpr size_t kFirstCap = 1u << 13;   // the tables start this wide and double with the history
     size_t max_cap_ = 1;
     size_t used_[2] = {0, 0};   // the slots in use in table_ and long_
+    size_t first_repeat_ = 0;   // prefix length at the first disjoint repeated trigram
     int last_match_ = 0;
     /// Where the last proposal read from, advanced by append() for every accepted token the source reproduces.
     struct Cursor {

@@ -490,6 +490,8 @@ public:
     /// by design, never forced appends.
     virtual bool copy_drafts() const { return false; }
     virtual bool owns_side_table() const { return false; }
+    /// Require a sustained prompt copy for first-token agreement to displace deterministic drafts under sampling.
+    virtual bool sampled_lookup_requires_copy() const { return false; }
     /// The proposals a window's prompt lookup may carry to replace a drafter's launch.
     /// A model that owns a per-token side table has a drafter worth filling the
     /// whole window for, so its lookup asks for the window's own room; every other model keeps

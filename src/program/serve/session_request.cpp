@@ -93,8 +93,8 @@ void SessionRequest::lookup_window(int& T, bool& from_sfx, int& sfx_match) {
     sfx_match = rt_.sfx->last_match();
     const bool is_tree = n_draft_ > 0 && conf_[0] > 1.5f;
     const bool allow_override = sfx_match >= basalt::spec::SuffixDrafter::LONG_ORDER && (is_tree || n_draft_ == 0 || conf_[0] < 0.85f);
-    const bool guard_lookup = basalt::spec::SuffixDrafter::lookup_needs_guard(
-        sampled_req, req_sp.draw_drafts, drafts_drawn_.has_value(), drafts_drawn_.value_or(true));
+    const bool guard_lookup = rt_.sfx->guard_lookup_match(
+        sampled_req, req_sp.draw_drafts, drafts_drawn_, rt_.session().sampled_lookup_requires_copy(), (size_t) produced_n);
     if (k <= 0 || !basalt::spec::SuffixDrafter::lookup_adopt_allowed(
                       n_draft_, sbuf_[0], n_draft_ > 0 ? drafts_[0] : -1, allow_override, guard_lookup)) return;
     const bool sampled = sampled_copies();

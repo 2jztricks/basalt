@@ -155,6 +155,17 @@ of two to four, the vocabulary rescore can stripe candidates across the GPU
 when the entire scan fits in one pass. The device's multiprocessor count
 determines the grid. Wider or multi-pass scans use the general kernel.
 
+With peer projections active, sampled decoding checks the suffix index for
+repeated passages. A repeated trigram with no overlap and eight more tokens
+in the prompt lets the cost policy consider short matches. Otherwise, agreement
+can admit a lookup when the reply follows a prompt span for eight tokens and
+at least eight source tokens remain. The cursor is checked each window.
+Repeats that start in the reply cannot qualify the prompt.
+
+This only gates agreement with deterministic drafts. Drawn drafts and drafts
+of unknown origin retain the sampling guard. Greedy decoding, independent
+overrides and windows without neural drafts keep their usual rules.
+
 For an isolated comparison, pin the same expert placement on both builds with
 `--diag-tier-frozen` and check the reported counts. This suppresses the widened
 two-slot lookup and automatic placement changes. Also test normal serving with

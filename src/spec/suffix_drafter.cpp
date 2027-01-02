@@ -28,6 +28,7 @@ SuffixDrafter::SuffixDrafter(int min_match, int max_match, size_t capacity_token
 
 void SuffixDrafter::reset() {
     hist_.clear();
+    first_repeat_ = 0;
     older_.clear();
     for (const uint32_t d : dirty_) (d & kLongBit ? long_ : table_)[d & ~kLongBit] = Slot{};   // only what was filled
     dirty_.clear();
@@ -219,7 +220,11 @@ void SuffixDrafter::append(const int32_t* tokens, size_t n) {
         advance(cursor_, renames_, at, end);
         if (end < 2) continue;
         if (std::max(used_[0], used_[1]) * 2 >= mask_ + 1) grow();   // up to max_cap_, the load factor stays <= 0.5
-        push(find_slot(table_, key_at(end), true), end);
+        Slot* s = find_slot(table_, key_at(end), true);
+        if (!first_repeat_ && s && s->latest && end - s->latest >= 3 &&
+            std::equal(hist_.end() - 3, hist_.end(), hist_.begin() + (s->latest - 2)))
+            first_repeat_ = end + 1;
+        push(s, end);
         if (end >= (size_t) LONG_ORDER - 1) push(find_slot(long_, long_key_at(end), true), end);
     }
 }
