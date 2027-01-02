@@ -1,0 +1,56 @@
+ok   sound: the check runs
+ok   sound: windows were compared
+ok   sound: no difference in any pass
+ok   sound: the check passes
+ok   sound: the report has the control pass line
+ok   sound: the summary names the control count, PASSED
+ok   staged: the check runs
+ok   staged: the staged pass runs
+ok   staged: stage 0 then stage 1 equals decode_batch (0 differ)
+ok   staged: the overlapped pass runs
+ok   staged: the overlapped pass is bitwise the alone run
+ok   narrow: every window fits its own session
+ok   narrow: the one-row slot leaves the two- and three-row slots at their own widths
+ok   overwritten hand-off: the check runs
+ok   overwritten hand-off: the alone, control and staged passes agree
+ok   overwritten hand-off: the overlapped pass differs
+ok   overwritten hand-off: the summary names the overlapped count
+ok   overwritten hand-off: the check fails
+ok   late commit: the check runs
+ok   late commit: the check fails
+ok   late commit: a session does not repeat itself alone
+ok   late commit: the control pass differs
+ok   late commit: the summary names the control count, FAILED
+ok   late commit after batch calls: the check runs
+ok   late commit after batch calls: alone windows repeat
+ok   late commit after batch calls: the first company pass matches the alone windows
+ok   late commit after batch calls: only the control pass shows it
+ok   late commit after batch calls: the check fails through the control count
+ok   late commit after batch calls: the summary names the control count
+ok   pick_failure_message preserves draw() error
+ok   pick_failure_message formats host_sync CUDA error with context
+ok   pick_failure_message prefers draw() error over fallback detail
+ok   pick_failure_message stays clean without detail
+ok   pick_failure_message formats TP timeout context
+PASSED
+capture_or_direct_test: ok
+graph_capture_exception_test: record propagates the body's exception ok
+graph_capture_exception_test: the failed capture recorded nothing ok
+graph_capture_exception_test: begin after a throwing body ok
+graph_capture_exception_test: end after a throwing body ok
+graph_capture_exception_test: launch after a throwing body ok
+graph_capture_exception_test: wait after a throwing body ok
+graph_capture_exception_test: the replayed graph wrote the memset ok
+graph_capture_exception_test: record after a throwing body ok
+graph_capture_exception_test: the second record is cached ok
+graph_capture_exception_test: record rejects the body's CUDA error ok
+graph_capture_exception_test: cleanup left no CUDA error ok
+graph_capture_exception_test: retry after the body's CUDA error ok
+graph_capture_exception_test: begin before invalidation ok
+graph_capture_exception_test: invalidate capture ok
+graph_capture_exception_test: end rejects invalidated capture ok
+graph_capture_exception_test: no second end after invalidation ok
+graph_capture_exception_test: record after invalidation ok
+graph_capture_exception_test: record rejects an invalidating body ok
+graph_capture_exception_test: abandoning invalid capture left no CUDA error ok
+graph_capture_exception_test: retry after an invalidating body ok

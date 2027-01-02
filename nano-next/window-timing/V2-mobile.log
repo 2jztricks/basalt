@@ -1,0 +1,11 @@
+basalt mistral5: peer GPU 1: 4292 experts
+basalt mistral5: VRAM expert tier seed: 2726 of 2726 copy slots filled from the 364 experts a layer held in RAM
+basalt mistral5: peer plan rows=1 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer plan rows=2 plain=4608 routed=4096 dense=1 cap=4608
+basalt mistral5: peer plan rows=3 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer plan rows=4 plain=4608 routed=4608 dense=1 cap=4608
+basalt mistral5: peer proxy cols=1 cap=131072 chosen=73728 local=0.2679 ms result=0.2134 ms
+basalt mistral5: peer proxy cols=2 cap=131072 chosen=73728 local=0.2682 ms result=0.2220 ms
+basalt mistral5: peer proxy cols=3 cap=131072 chosen=65536 local=0.2682 ms result=0.2228 ms
+basalt mistral5: peer proxy cols=4 cap=131072 chosen=65536 local=0.2679 ms result=0.2289 ms
+basalt mistral5: TIER final: 1438434 lookups: 37.9% VRAM, 55.4% second card, 0.0% bus copy, 6.7% CPU (file 0.0%); promoted 16405, dropped 0, bus 50%/50%, home claims 0, peer moves 9425, peer up 0
