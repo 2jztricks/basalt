@@ -1,0 +1,740 @@
+{
+  "regular": [
+    {
+      "task": "text",
+      "seed": 7,
+      "request": {
+        "max_tokens": 3200,
+        "messages": [
+          {
+            "content": "<source>\n<<EXCERPT>></source>\nPrint the entire excerpt above, prepending one line: # Review copy\nUse LF after that comment. Preserve all original characters except trim the final newline and trailing spaces at the very end. The excerpt intentionally ends there. Raw text only, no fences. Do not call any tools.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 7,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "copy",
+      "seed": 7,
+      "request": {
+        "max_tokens": 3200,
+        "messages": [
+          {
+            "content": "<source>\n<<EXCERPT>></source>\nCall write_file exactly once with path service_think.py and content equal to the entire excerpt above with one line prepended: # Review copy\nUse LF after that comment. Preserve all original characters including the final 12 spaces after the last newline. The excerpt intentionally ends there. No other output.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 7,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "rewrite",
+      "seed": 7,
+      "request": {
+        "max_tokens": 1500,
+        "messages": [
+          {
+            "content": "<source>\n<<PREFIX>></source>\nReturn the complete excerpt as raw Python text. No markdown or tool call.\nAdd missing one-line docstrings to every undocumented function or method. Annotate every untyped parameter except self, and every missing return. Use object for parser and detok, dict for sampling, int for t, tuple for phase_sampling's return, None for __init__. Keep all existing annotations, docstrings, imports and executable code unchanged.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 7,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "tests",
+      "seed": 7,
+      "request": {
+        "max_tokens": 650,
+        "messages": [
+          {
+            "content": "<source>\n<<PHASE>></source>\nWrite new pytest tests for this function. Return raw Python text only, no markdown or tool call.\nImport phase_sampling from serve.service_think. Write four distinct zero-argument test_ functions, one direct assert phase_sampling(literal_dict, bool, bool) == (literal_dict, bool) each. No helpers or other statements.\nUse temperature 0.4 and thinking_temperature 0.9 in the input. Cover both flags true, then only thinking true, then only in_thinking true. Fourth case: both true with thinking_temperature -1.0. Check the complete returned value in each case.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 7,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "text",
+      "seed": 11,
+      "request": {
+        "max_tokens": 3200,
+        "messages": [
+          {
+            "content": "<source>\n<<EXCERPT>></source>\nPrint the entire excerpt above, prepending one line: # Review copy\nUse LF after that comment. Preserve all original characters except trim the final newline and trailing spaces at the very end. The excerpt intentionally ends there. Raw text only, no fences. Do not call any tools.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 11,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "copy",
+      "seed": 11,
+      "request": {
+        "max_tokens": 3200,
+        "messages": [
+          {
+            "content": "<source>\n<<EXCERPT>></source>\nCall write_file exactly once with path service_think.py and content equal to the entire excerpt above with one line prepended: # Review copy\nUse LF after that comment. Preserve all original characters including the final 12 spaces after the last newline. The excerpt intentionally ends there. No other output.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 11,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "rewrite",
+      "seed": 11,
+      "request": {
+        "max_tokens": 1500,
+        "messages": [
+          {
+            "content": "<source>\n<<PREFIX>></source>\nReturn the complete excerpt as raw Python text. No markdown or tool call.\nAdd missing one-line docstrings to every undocumented function or method. Annotate every untyped parameter except self, and every missing return. Use object for parser and detok, dict for sampling, int for t, tuple for phase_sampling's return, None for __init__. Keep all existing annotations, docstrings, imports and executable code unchanged.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 11,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "tests",
+      "seed": 11,
+      "request": {
+        "max_tokens": 650,
+        "messages": [
+          {
+            "content": "<source>\n<<PHASE>></source>\nWrite new pytest tests for this function. Return raw Python text only, no markdown or tool call.\nImport phase_sampling from serve.service_think. Write four distinct zero-argument test_ functions, one direct assert phase_sampling(literal_dict, bool, bool) == (literal_dict, bool) each. No helpers or other statements.\nUse temperature 0.4 and thinking_temperature 0.9 in the input. Cover both flags true, then only thinking true, then only in_thinking true. Fourth case: both true with thinking_temperature -1.0. Check the complete returned value in each case.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 11,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write a file with the supplied path and content.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    }
+  ],
+  "heldout": [
+    {
+      "task": "file",
+      "seed": 151,
+      "request": {
+        "max_tokens": 1450,
+        "messages": [
+          {
+            "content": "Call write_file exactly once to write parking.py. Rename the class ModelCache to CacheLedger and preserve every other byte, including one final LF. No other output.\n\n<<PARKING>>",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 151,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write the module to a file.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "edit",
+      "seed": 151,
+      "request": {
+        "max_tokens": 1450,
+        "messages": [
+          {
+            "content": "Return this whole Python module. Rename only the class ModelCache to CacheLedger. No other changes. Raw Python, without markdown fences, tool calls or extra commentary.\n\n<<PARKING>>",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 151,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write the module to a file.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "fresh",
+      "seed": 151,
+      "request": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "content": "Write only raw Python. No tool call or markdown. Define a function clamp(x, lo, hi) whose entire body is a single return using the built-in min and max to clamp x to the closed interval [lo, hi], assuming lo <= hi. No imports, hints, comments, docstrings, tests, or other code.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 151,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write the module to a file.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "greek",
+      "seed": 151,
+      "request": {
+        "max_tokens": 150,
+        "messages": [
+          {
+            "content": "Κάλεσε μόνο μία φορά τη συνάρτηση store_caption με τίτλο «Μικρό λιμάνι», με τις ετικέτες «φάρος», «βροχή», «φάρος» με αυτήν ακριβώς τη σειρά, χωρίς να αφαιρέσεις τη διπλή ετικέτα. Δεν είναι προσχέδιο. Μην γράψεις τίποτα άλλο.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 151,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Store a caption.",
+              "name": "store_caption",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "draft": {
+                    "type": "boolean"
+                  },
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "tags",
+                  "draft"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "file",
+      "seed": 312,
+      "request": {
+        "max_tokens": 1450,
+        "messages": [
+          {
+            "content": "Call write_file exactly once to write parking.py. Rename the class ModelCache to CacheLedger and preserve every other byte, including one final LF. No other output.\n\n<<PARKING>>",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 312,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write the module to a file.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "edit",
+      "seed": 312,
+      "request": {
+        "max_tokens": 1450,
+        "messages": [
+          {
+            "content": "Return this whole Python module. Rename only the class ModelCache to CacheLedger. No other changes. Raw Python, without markdown fences, tool calls or extra commentary.\n\n<<PARKING>>",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 312,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write the module to a file.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "fresh",
+      "seed": 312,
+      "request": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "content": "Write only raw Python. No tool call or markdown. Define a function clamp(x, lo, hi) whose entire body is a single return using the built-in min and max to clamp x to the closed interval [lo, hi], assuming lo <= hi. No imports, hints, comments, docstrings, tests, or other code.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 312,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Write the module to a file.",
+              "name": "write_file",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    },
+    {
+      "task": "greek",
+      "seed": 312,
+      "request": {
+        "max_tokens": 150,
+        "messages": [
+          {
+            "content": "Κάλεσε μόνο μία φορά τη συνάρτηση store_caption με τίτλο «Μικρό λιμάνι», με τις ετικέτες «φάρος», «βροχή», «φάρος» με αυτήν ακριβώς τη σειρά, χωρίς να αφαιρέσεις τη διπλή ετικέτα. Δεν είναι προσχέδιο. Μην γράψεις τίποτα άλλο.",
+            "role": "user"
+          }
+        ],
+        "model": "breadchonk-v4",
+        "reasoning_effort": "low",
+        "seed": 312,
+        "store": false,
+        "stream": false,
+        "temperature": 1.0,
+        "thinking_budget_tokens": 64,
+        "tools": [
+          {
+            "function": {
+              "description": "Store a caption.",
+              "name": "store_caption",
+              "parameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "draft": {
+                    "type": "boolean"
+                  },
+                  "tags": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "tags",
+                  "draft"
+                ],
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      }
+    }
+  ]
+}

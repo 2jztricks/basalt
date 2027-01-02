@@ -1,0 +1,69 @@
+{
+  "result": {
+    "model": "breadchonk-v4",
+    "gpu": "RTX 5080 + RTX 5060 Ti",
+    "build": "v0.12.0 · 10f5cc69fd",
+    "rows": {
+      "conv": {
+        "tps": 296.9,
+        "n": 847,
+        "acc": 49.3006993006993,
+        "len": 1.9976415094339623,
+        "est": false
+      },
+      "struct": {
+        "tps": 1045.7,
+        "n": 6739,
+        "acc": 97.4292668086401,
+        "len": 20.176646706586826,
+        "est": false
+      },
+      "prose": {
+        "tps": 286.1,
+        "n": 899,
+        "acc": 46.88221709006928,
+        "len": 1.8235294117647058,
+        "est": false
+      },
+      "prefill": {
+        "tps": 7419.4,
+        "n": 14030,
+        "est": false
+      }
+    }
+  },
+  "timing": [
+    {
+      "task": "conv",
+      "prompt": 1,
+      "cached": 38,
+      "generated": 847,
+      "ms": 2852.5,
+      "tps": 296.9
+    },
+    {
+      "task": "struct",
+      "prompt": 1,
+      "cached": 96,
+      "generated": 6739,
+      "ms": 6444.6,
+      "tps": 1045.7
+    },
+    {
+      "task": "prose",
+      "prompt": 1,
+      "cached": 21,
+      "generated": 899,
+      "ms": 3142.5,
+      "tps": 286.1
+    },
+    {
+      "task": "prefill",
+      "prompt": 14030,
+      "cached": 0,
+      "generated": 32,
+      "ms": 145.5,
+      "tps": 219.9
+    }
+  ]
+}
