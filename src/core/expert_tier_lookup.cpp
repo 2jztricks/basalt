@@ -54,9 +54,16 @@ void ExpertTier::apply(const PeerMove& m) {
     core::PeerExperts* p = peers_[(size_t) m.card].get();   // m.slot is that card's local slot
     p->admit(m.layer, m.out, -1);
     p->admit(m.layer, m.in, m.slot);
-    ram_idx_[base + m.out] = m.place;
+    int32_t release = ram_idx_[base + m.in];
+    if (peer_backing_.empty()) {
+        ram_idx_[base + m.out] = m.place;
+    } else {
+        // Keep the source private. If another source supplied the transfer, copy out on its first eviction.
+        const bool from_ram = m.from == ram_ptr(m.layer, m.in);
+        release = peer_backing_[base + m.out].land(m.place, ram_idx_[base + m.out], peer_backing_[base + m.in], release, from_ram);
+    }
     if (m.upgrade_hint) last_miss_[base + m.out] = token_ + 1;
-    if (ram_idx_[base + m.in] >= 0) free_places_[(size_t) m.layer].push_back(ram_idx_[base + m.in]);
+    if (release >= 0) free_places_[(size_t) m.layer].push_back(release);
     ram_idx_[base + m.in] = -1;
     // A rebalanced expert moving from a main-card copy into the peer clears its main copy once resident on the peer.
     const int32_t ms = res_[base + m.in];

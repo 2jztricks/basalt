@@ -1,15 +1,17 @@
 // Included inside ops.cu's private namespace.
 #pragma once
 
-// The inputs of one row for one (head, value row) warp, in registers.
-template <int N>
+// One warp's inputs for a token. Adjacent values share the query, keys and coefficients.
+template <int N, typename Value = float>
 struct ScanRow {
-    float k[N][4], q[4], v[N], beta[N], decay;
+    float k[N][4], q[4];
+    Value v[N];
+    float beta[N], decay;
 };
 
-template <int N>
-__device__ __forceinline__ void scan_load(ScanRow<N>& x, const float* __restrict__ cr, const float* __restrict__ abr, int heads,
-                                          int h, int v, int lane) {
+template <int N, typename Value>
+__device__ __forceinline__ void scan_load(ScanRow<N, Value>& x, const float* __restrict__ cr, const float* __restrict__ abr,
+                                          int heads, int h, int v, int lane) {
     const int qc = heads * kGdpK, kc = heads * N * kGdpK;
 #pragma unroll
     for (int i = 0; i < 4; ++i) x.q[i] = cr[(size_t) h * kGdpK + lane + 32 * i];
@@ -17,10 +19,23 @@ __device__ __forceinline__ void scan_load(ScanRow<N>& x, const float* __restrict
     for (int j = 0; j < N; ++j) {
 #pragma unroll
         for (int i = 0; i < 4; ++i) x.k[j][i] = cr[qc + ((size_t) h * N + j) * kGdpK + lane + 32 * i];
-        x.v[j] = cr[qc + kc + ((size_t) h * N + j) * kGdpV + v];
+        x.v[j] = *reinterpret_cast<const Value*>(cr + qc + kc + ((size_t) h * N + j) * kGdpV + v);
         x.beta[j] = abr[heads + h * N + j];
     }
     x.decay = abr[h];
+}
+
+__device__ __forceinline__ float scan_dot(const float (&s)[4], const float (&k)[4]) {
+    float dot = 0.f;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) dot += s[i] * k[i];
+    return warp_sum(dot);
+}
+
+__device__ __forceinline__ void scan_update(float (&s)[4], const float (&k)[4], float beta, float v) {
+    const float d = beta * (v - scan_dot(s, k));
+#pragma unroll
+    for (int i = 0; i < 4; ++i) s[i] += d * k[i];
 }
 
 // A warp per (head, value row): the row of the state in registers (4 values a lane), the rows of the call in order, the
@@ -48,19 +63,8 @@ __device__ __forceinline__ void scan_rows(const float* __restrict__ conv, const 
 #pragma unroll
         for (int i = 0; i < 4; ++i) s[i] *= cur.decay;
 #pragma unroll
-        for (int j = 0; j < N; ++j) {
-            float sk = 0.f;
-#pragma unroll
-            for (int i = 0; i < 4; ++i) sk += s[i] * cur.k[j][i];
-            sk = warp_sum(sk);
-            const float d = cur.beta[j] * (cur.v[j] - sk);
-#pragma unroll
-            for (int i = 0; i < 4; ++i) s[i] += d * cur.k[j][i];
-        }
-        float o = 0.f;
-#pragma unroll
-        for (int i = 0; i < 4; ++i) o += s[i] * cur.q[i];
-        o = warp_sum(o);
+        for (int j = 0; j < N; ++j) scan_update(s, cur.k[j], cur.beta[j], cur.v[j]);
+        const float o = scan_dot(s, cur.q);
         if (lane == 0 && out) out[((size_t) r * heads + h) * kGdpV + v] = o * qscale;
         cur = nxt;
     }
@@ -74,6 +78,57 @@ gdp_scan_kernel(const float* __restrict__ conv, const float* __restrict__ ab, in
                 float* state_out, int rows, int heads, float* __restrict__ out) {
     bk::pdl_wait();
     scan_rows<N, Warps>(conv, ab, ld_ab, state, state_out, rows, heads, out);
+}
+
+// Two independent state rows per warp. Keep the same four columns per lane and the full warp butterfly for each.
+constexpr int kScanPairHeads = 24, kScanPairSteps = 3, kScanPairWarps = 2;
+constexpr int kScanPairAb = kScanPairHeads * (1 + kScanPairSteps);
+static_assert(kGdpV % (2 * kScanPairWarps) == 0 && kGdpK == 128);
+
+template <int Rows>
+__device__ __forceinline__ void scan_pairs(int warp, int lane, const float* conv, const float* ab, const float* state,
+                                           float* state_out, float* out) {
+    constexpr int cols = kScanPairAb * kGdpK + kScanPairHeads * kScanPairSteps * kGdpV;
+    const int first = 2 * warp, h = first / kGdpV, v = first % kGdpV;
+    const int base = first * kGdpK + lane;
+    float a[4], b[4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        a[i] = state[base + 32 * i];
+        b[i] = state[base + kGdpK + 32 * i];
+    }
+    const float qscale = 1.0f / sqrtf((float) kGdpK);
+#pragma unroll
+    for (int r = 0; r < Rows; ++r) {
+        ScanRow<kScanPairSteps, float2> x;
+        scan_load(x, conv + r * cols, ab + r * kScanPairAb, kScanPairHeads, h, v, lane);
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            a[i] *= x.decay;
+            b[i] *= x.decay;
+        }
+#pragma unroll
+        for (int j = 0; j < kScanPairSteps; ++j) {
+            scan_update(a, x.k[j], x.beta[j], x.v[j].x);
+            scan_update(b, x.k[j], x.beta[j], x.v[j].y);
+        }
+        const float oa = scan_dot(a, x.q), ob = scan_dot(b, x.q);
+        if (lane == 0)
+            *reinterpret_cast<float2*>(out + r * kScanPairHeads * kGdpV + first) = make_float2(oa * qscale, ob * qscale);
+    }
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        state_out[base + 32 * i] = a[i];
+        state_out[base + kGdpK + 32 * i] = b[i];
+    }
+}
+
+template <int Rows>
+__global__ void __launch_bounds__(kScanPairWarps * 32)
+gdp_scan_pairs_kernel(const float* conv, const float* ab, const float* state, float* state_out, float* __restrict__ out) {
+    bk::pdl_wait();
+    bk::pdl_launch_dependents();   // the gate norm can load its weights before waiting for the readout
+    scan_pairs<Rows>(blockIdx.x * kScanPairWarps + (threadIdx.x >> 5), threadIdx.x & 31, conv, ab, state, state_out, out);
 }
 
 // The kept prefix is the same for every layer. Replay the layers together without writing the window's outputs.

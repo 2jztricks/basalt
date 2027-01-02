@@ -28,17 +28,18 @@ void mtp_embed_halves(const uint16_t* table, const int32_t* token, const float* 
                       const float* we, const float* wh, float eps, float* out, void* stream);
 
 // A solo draft can append its anchor to the projection. Only the retained history enters the cache.
-int Session::mtp_inputs(Work& w, int64_t pos, int rows, const int32_t* next, const float* h, int32_t anchor) {
+int Session::mtp_inputs(Work& w, int64_t pos, int rows, const int32_t* next, const float* h, int32_t anchor,
+                        bool allow_local_anchor) {
     const MtpWeights& mt = *m_.mtp();
     const int E = g_.n_embd;
     const bool chunk = &w != &w_;
     constexpr int window = kMaxDrafts + 1;
-    const bool append = !chunk && anchor >= 0 && rows < w.R && rows < window &&
+    const bool append = !chunk && anchor >= 0 && rows < w.R && (rows < window || (allow_local_anchor && rows == window)) &&
                         h + (size_t) rows * E < tap_ + (size_t) win_rows_ * E &&
                         E == 3072 && ds_.second_row && !w.prompt_rows(rows + 1);
     const int projected = rows + int(append);
     if (append) {
-        int32_t tokens[window];
+        int32_t tokens[window + 1];
         std::copy_n(next, rows, tokens);
         tokens[rows] = anchor;
         stage(w, tokens, projected, pos);

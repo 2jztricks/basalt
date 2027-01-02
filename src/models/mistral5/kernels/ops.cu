@@ -786,11 +786,19 @@ void gdp_scan(const float* conv, const float* ab, int64_t ld_ab, const float* st
         bk::launch_pdl(gdp_scan_kernel<2>, grid, dim3(kScanWarps * 32), 0, st, conv, ab, ld_ab, state, state_out, rows,
                        s.heads, out);
         break;
-    case 3: {
-        // A multi-row scan keeps two sets of inputs live. Four warps per
-        // block give the scheduler smaller units for that longer recurrence.
+    case kScanPairSteps: {
+        // The V and readout strides are even, so aligned bases suffice for every pair.
         constexpr int W = 4;
-        if (rows > 1)
+        if (rows >= 2 && rows <= 4 && s.heads == kScanPairHeads && ld_ab == kScanPairAb && out &&
+            !(((uintptr_t) conv | (uintptr_t) out) & (alignof(float2) - 1))) {
+            const dim3 pairs(warps / (2 * kScanPairWarps));
+            const auto launch = [&](auto kernel) {
+                bk::launch_pdl(kernel, pairs, dim3(kScanPairWarps * 32), 0, st, conv, ab, state, state_out, out);
+            };
+            if (rows == 2) launch(gdp_scan_pairs_kernel<2>);
+            else if (rows == 3) launch(gdp_scan_pairs_kernel<3>);
+            else launch(gdp_scan_pairs_kernel<4>);
+        } else if (rows > 1)
             bk::launch_pdl(gdp_scan_kernel<3, W>, dim3((warps + W - 1) / W), dim3(W * 32), 0, st, conv, ab, ld_ab,
                            state, state_out, rows, s.heads, out);
         else

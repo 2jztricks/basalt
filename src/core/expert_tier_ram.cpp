@@ -431,10 +431,96 @@ bool ExpertTier::init_mxfp4_sectors(int target_layers, std::string& err) {
     return true;
 }
 
+// Budget both allocations at their padded sizes. The ordinary tier has one swap place per
+// layer, so a private place for each peer home brings the total to n_expert_ + 1.
+uint64_t ExpertTier::plan_retained(uint64_t room) {
+    std::vector<uint64_t> offsets{0};
+    uint64_t total = 0;
+    for (int l = 0; l < n_layers_; ++l) {
+        const uint64_t bytes = s_.layers[(size_t) l].blob_bytes;
+        if (!bytes || bytes > (room - total) / ((uint64_t) n_expert_ + 1)) return 0;
+        const uint64_t base = core::ram_padded(ram_span(l));
+        const uint64_t extra = core::ram_padded(bytes * homes_.peer);
+        if (!base || !extra || base > room - total || extra > room - total - base) return 0;
+        offsets.push_back(offsets.back() + extra);
+        total += base + extra;
+    }
+    retained_offsets_.swap(offsets);
+    return total;
+}
+
+bool ExpertTier::init_retained(std::string& err) {
+    if (retained_offsets_.empty() || !peer_backing_.empty()) return true;
+    const uint64_t bytes = retained_offsets_.back();
+    // Give the original pins priority. Never mix pageable and pinned places in a layer.
+    for (int l = 0; l < n_layers_; ++l) {
+        if (!cuda_pinned(l) || ram_pins_[(size_t) l].registered_bytes < ram_span(l)) return true;
+        for (int i = 0; i < homes_.peer; ++i) {
+            const int e = peer_owner_[(size_t) l * homes_.peer + i];
+            if (e < 0 || e >= n_expert_ || pinned(l, e) || !peers_[0]->slot_ptr(l, e)) return true;
+        }
+    }
+    uint64_t left = 0;
+    if (core::host_pin_left(left) && left < bytes) return true;
+    platform::HostMemory now;
+    const uint64_t reserve = platform::ram_reserve();
+    if (!platform::host_available_memory(now) ||
+        core::ram_tier_room(now, reserve, true, core::plan_reserve(reserve) - reserve) < bytes) return true;
+
+    const std::vector<int> cards{device_, peers_[0]->device()};
+    if (!retained_ram_.allocate(bytes, true, !core::pin_reaches_cma(bytes), true, &cards, cache_.mapped_bytes()))
+        return true;
+    retained_pin_ = core::pin_ram(retained_ram_, {}, false);
+    std::string why;
+    if (retained_pin_.registered_bytes != bytes || !core::devices_allocate(cards, why)) {
+        core::unpin_ram(retained_ram_.data(), retained_pin_);
+        retained_pin_ = {};
+        retained_ram_.reset();
+        if (!why.empty() && !core::devices_allocate(cards, err)) return false;
+        return true;
+    }
+
+    // The target layers have their final layout now. Mirror converted homes once. Ordinary
+    // layers (including a rejected conversion) retain their sources as promotions land.
+    const OnDevice peer(cards.back());
+    if (!peer.ok()) {
+        err = s_.name + ": cannot select the peer for retained homes";
+        return false;
+    }
+    peer_backing_.resize(ram_idx_.size());
+    bool seed = true;
+    int64_t seeded = 0;
+    for (int l = 0; l < n_layers_; ++l) {
+        for (int i = 0; i < homes_.peer; ++i) {
+            const int e = peer_owner_[(size_t) l * homes_.peer + i];
+            const int32_t place = cover_ + 1 + i;
+            RetainedHome& home = peer_backing_[(size_t) l * n_expert_ + e];
+            home.place = place;
+            if (!seed || !fmt_[(size_t) l].down_sectors) continue;
+            const auto* src = peers_[0]->slot_ptr(l, e);
+            const auto rc = cudaMemcpy(place_ptr(l, place, e), src, blob_bytes_at(l, e), cudaMemcpyDeviceToHost);
+            if (rc == cudaErrorMemoryAllocation) {
+                (void) cudaGetLastError();
+                seed = false;   // leave this and the remaining places cold until an exchange
+                continue;
+            }
+            if (rc != cudaSuccess) {
+                err = s_.name + ": copying a converted peer home: " + cudaGetErrorString(rc);
+                return false;
+            }
+            home.ready = true;
+            ++seeded;
+        }
+    }
+    basalt::log::info(s_.area.c_str(), "peer homes: %.2f GiB pinned for retention, %lld seeded",
+                      (double) bytes / 1073741824.0, (long long) seeded);
+    return true;
+}
+
 bool ExpertTier::attach(std::string& err) {
     if (!land_ram(err)) return false;
     // Readers have finished. Convert private homes before plan_ext() can copy a RAM expert to the card.
-    if (!shared_attach_transforms(err)) return false;
+    if (!shared_attach_transforms(err) || !init_retained(err)) return false;
     if (homes_.main == 0 && !seed_copies(0, /*base_shares=*/true)) {
         err = s_.name + ": failed to seed the VRAM expert tier";
         return false;

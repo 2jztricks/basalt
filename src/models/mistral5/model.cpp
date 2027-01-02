@@ -567,6 +567,7 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, const Sizing& sizin
     if (mtp_ && sector_cards && g.n_moe == 28 && layers == g.n_moe + 1 &&
         g.n_expert == 512 && g.n_used == 10 && (req.expert_cache <= 0 || req.diag_tier_frozen))
         s.mxfp4_sector_layers = g.n_moe;
+    s.retain_peer_homes = paired && s.mxfp4_sector_layers > 0 && !req.reproducible;
     if (req.gpus.cards.size() <= 1 && req.expert_cache <= 0 && !req.diag_tier_frozen &&
         req.diag_tier_ram < 0 && req.diag_tier_vram < 0)
         s.weight_home_copies = true;

@@ -77,7 +77,32 @@ For a two-slot session with one active decoder, the peer can project the retaine
 MTP history while the primary commits recurrent state. Startup checks the result
 byte for byte against the primary at widths one through four. A mismatch or
 insufficient peer memory keeps history local. Only retained rows enter the cache.
-The optional anchor uses the same four-row limit as the local projection.
+If the four history rows fill the transfer, the primary can project a fifth
+input, the anchor, while the helper finishes the history. The fifth input
+never enters the history cache.
+
+For short DeltaProduct scans the primary can process two adjacent values per
+warp. The paired kernel requires aligned inputs and outputs, the native
+coefficient stride and two to four rows. Other shapes use the ordinary scan.
+
+## Keeping peer experts in RAM
+
+On a two-card Nano run with automatic placement, a uniform expert tier can
+keep a private RAM copy of each peer home. This costs up to a second copy of
+the peer weights in pinned RAM. Look for `peer homes` in the load log to see
+the allocation and how many copies were seeded. An explicit RAM budget,
+frozen placement, file-backed experts or an unsuccessful pin keeps the
+ordinary transfers.
+
+Converted weights are copied once after the layout is final. A promotion
+can also retain its RAM source. When that expert leaves the peer, the tier
+can use the retained bytes instead of copying the weights back. The normal
+transfer fence still protects the exchange. Retention changes neither which
+experts are selected nor which device owns each expert.
+
+The prompt planner charges the extra page tables against at most one eighth
+of the launch padding. Buffer sizes, the reserve and the margin for a mapped
+loan stay unchanged.
 
 The vocabulary probe also times a two-part transfer. The primary can process the
 first part while the helper finishes the second. It checks the cutoff at zero

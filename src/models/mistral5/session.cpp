@@ -620,14 +620,20 @@ bool Session::settle(int64_t pos, std::string& err, int32_t anchor, bool* prepar
         // Publish the solo MTP input before the independent state update. Its event lets
         // the helper run beside the commit without capturing a session's history pointers.
         int staged = 0;
+        const uint8_t* local_anchor = nullptr;
         if (anchor >= 0 && m_.stripe && m_.stripe->share_history(win_rows_) && !win_inplace_ &&
             win_row0_ == 0 && !batch_logits_ && segs_.empty() && !m_.batch().hist.on &&
             from < to && to - from <= w_.R && (n < win_rows_ || !graphs_.empty())) {
             const size_t first = (size_t) (from + 1 - win_pos_);
             const int history = int(to - from);
-            staged = mtp_inputs(w_, from, history, win_tok_.data() + first, h_last_ + first * g_.n_embd,
-                                prepared ? anchor : -1);
-            bk::native_quantize_q8_1(w_.proj, w_.xq, 2 * g_.n_embd, staged, stream_);
+            const int inputs = mtp_inputs(w_, from, history, win_tok_.data() + first, h_last_ + first * g_.n_embd,
+                                          prepared ? anchor : -1, /*allow_local_anchor=*/true);
+            bk::native_quantize_q8_1(w_.proj, w_.xq, 2 * g_.n_embd, inputs, stream_);
+            // A full peer transfer leaves the last input on the primary. Its codes
+            // survive the state commit, which only touches the recurrent buffers.
+            staged = m_.stripe->share_history(inputs) ? inputs : history;
+            if (inputs > staged)
+                local_anchor = static_cast<const uint8_t*>(w_.xq) + bk::native_q8_1_bytes(2 * g_.n_embd, history);
             m_.stripe->publish_history(w_.xq, staged, stream_);
         }
         if (n < win_rows_ && stride > kRows) {
@@ -657,6 +663,12 @@ bool Session::settle(int64_t pos, std::string& err, int32_t anchor, bool* prepar
                 // State i predicts token i+1. The previous state sits immediately before the window's taps.
                 const size_t first = (size_t) (from + 1 - win_pos_);
                 const float* h = h_last_ + first * g_.n_embd;
+                if (local_anchor) {
+                    // Queue the independent column before project_history joins the peer.
+                    const Mx8& eh = m_.mtp()->eh;
+                    bk::native_mxfp8_mmvq(eh.w, local_anchor, ds_.second_row, (int) eh.K, (int) eh.rows, 1, stream_);
+                    *prepared = true;
+                }
                 if (staged) m_.stripe->project_history(w_.xf, staged, stream_);
                 if ((staged || !history_queue(from, (int) (to - from), win_tok_.data() + first, h)) &&
                     !mtp_history(w_, from, (int) (to - from), win_tok_.data() + first, h, err, anchor, prepared, staged)) {

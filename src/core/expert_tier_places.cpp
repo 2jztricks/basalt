@@ -15,6 +15,10 @@ namespace basalt::core {
 // A place with slack holds each expert at the page offset it has in the file. That shift follows from the two offsets, so
 // a place that changes experts has no state to update, and reads, copies and lookups all find an expert at one address.
 uint8_t* ExpertTier::place_ptr(int layer, int place, int e) const {
+    if (place > cover_ && retained_ram_.data()) {
+        const uint64_t stride = s_.layers[(size_t) layer].blob_bytes;
+        return retained_ram_.data() + retained_offsets_[(size_t) layer] + (uint64_t) (place - cover_ - 1) * stride;
+    }
     const uint64_t slack = core::policy::place_slack(homes_);
     uint64_t off = has_place_off(layer) ? place_off_[(size_t) layer][(size_t) place]
                                         : (uint64_t) place * (s_.layers[(size_t) layer].blob_bytes + slack);

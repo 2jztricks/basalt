@@ -414,7 +414,12 @@ bool PromptPath::begin(cudaStream_t st, int rows, bool& windows, std::string& er
     // K/V from the host). A routed read is one chunk: it borrows what its buffers take, and the experts in the rest stay on the card.
     const auto lean = [&] { return routed_ && !m_.kv_host_vmm(); };
     const auto savings = [&] { return lean() ? 0 : layout_savings(rows_); };
-    const auto own_bytes = [&] { return work_bytes(rows_) - (lean() ? layout_savings(rows_) : 0) + kMargin; };
+    // The pinned peer copies have already cost the card their page tables. Count those bytes
+    // against at most one eighth of launch padding, never the buffers, tier floor or an external loan.
+    const uint64_t mapping = boundary_ < 0 ? core::pin_mapping_bytes(tier->retained_host_bytes()) : 0;
+    const uint64_t padding = kMargin - std::min(kMargin / 8, mapping);
+    static_assert(kMargin - kMargin / 8 >= kLoanMargin);
+    const auto own_bytes = [&] { return work_bytes(rows_) - (lean() ? layout_savings(rows_) : 0) + padding; };
     // An external loan unmaps whole segments. Only the ordinary scratch loan can retain displaced copies.
     const int staged_layers = boundary_ >= 0 ? 0 : (tier->peers().empty() ? 4 : 2);
     const bool direct_staging = boundary_ < 0 && std::any_of(direct_.begin(), direct_.end(), [](char d) { return d != 0; });
@@ -491,7 +496,7 @@ bool PromptPath::begin(cudaStream_t st, int rows, bool& windows, std::string& er
             // This loan stays mapped: a launch finds its scratch beside it, in what is free while decoding too, not in a margin within. A routed
             // read borrows next to none, so as many experts more stay on the card. But it borrows all its buffers take, whatever is free beside
             // the loan: each of them lies in one piece, and the widest may fit neither there nor in a loan that counted on it.
-            const uint64_t unused = lean() ? kMargin - kLoanMargin : 0, beside = lean() ? avail : 0;
+            const uint64_t unused = lean() ? padding - kLoanMargin : 0, beside = lean() ? avail : 0;
             if (tier->lend_ext(own - unused + beside + loan_extra, NL, slot, routed_ ? stage_of(NE) : 0)) {
                 own -= unused;
                 ext_lent = true;
