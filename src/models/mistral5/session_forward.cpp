@@ -68,6 +68,11 @@ void Session::sdsa_keys(Work& w, const SdsaWeights& s, const SdsaCache& c, const
     }
     const auto keys_of_rows = [&](const SdsaCache& sc, int r0, int n) {
         const float* key = w.proj + (size_t) r0 * ld + k_off;
+        if (full_prefix && H == 0 && n <= 4 && sc.idx && sc.kv) {
+            store_prefix_keys(key, key + g_.head_dim, ld, pos + r0, n, sc, w.kw + (size_t) r0 * kwr, kwr,
+                              s.k_norm, s.k_norm_b, g_.idx_eps, stream_);
+            return;
+        }
         kv_store(key, key + g_.head_dim, ld, pos + r0, n, sc, stream_);
         idx_prepare(w.iq + (size_t) r0 * g_.idx_heads * g_.idx_dim, w.kw + (size_t) r0 * kwr, kwr, s.k_norm, s.k_norm_b,
                     g_.idx_eps, pos + r0, n, H, head_scale, sc, w.qf + (size_t) r0 * g_.idx_heads * g_.idx_dim,
@@ -462,6 +467,7 @@ void Session::adapted_mlp(Work& w, const Mx8& up, const Mx8& down, int rows) {
     }
 }
 
+void prime_primary(const void* weights, int bytes, cudaStream_t stream);
 // The blocks and the head over `rows` rows (tokens and positions staged, the streams embedded): every row's final normed
 // state into the session's tap for a window or w.hn for a prompt, the head over the last `head` rows into the logits. A
 // sublayer's write into the streams waits for the next reads, and goes with them in one stream_step; a window's reads
@@ -638,6 +644,13 @@ void Session::body(Work& w, int rows, int head, int64_t keys, bool window, int o
             if (scan_beside || experts_behind) finish();
         });
         if (fork) {
+            // While the expert stream collects the off-card replies, use the idle
+            // main stream for next-layer input weights. Keep the existing warm
+            // hint for the latent projection. Only touch a validated local stripe.
+            if (early && rows == 4 && head == rows && !w.prompt && !adapted_ && !gdp_prefix.w) {
+                Mx8 next = stripe->next_gdp_prefix(m_, rows, bi);
+                if (next.w) prime_primary(next.w, int(mx8_bytes(next.rows, next.K)), stream_);
+            }
             cudaStreamWaitEvent(stream_, join_ev_, 0);
             if (overlap) bk::pdl_state().plain = 1;   // the next residual reads both streams
             else if (early) {

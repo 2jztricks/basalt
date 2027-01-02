@@ -603,6 +603,72 @@ void ext_parity_cases(bool bench) {
         for (int c = 0; c < 4 && sok; ++c)
             sok = std::memcmp(a.data() + (size_t) c * M, b.data() + (size_t) c * ld, M * 4) == 0;
         check(sok, "native_mxfp8_mmvq_strided [3072 x K]: matches contiguous");
+        if (K == 4096) {
+            // Replay the real producer and paired down as a chain. Change the
+            // activation mask between replays and poison the intermediate so a
+            // read before the producer finishes cannot reuse the reference.
+            uint8_t* up = dev(make_matrix(46, K, M, 73).bytes);
+            int device = 0;
+            cudaDeviceProp prop{};
+            ck(cudaGetDevice(&device), "FFN device");
+            ck(cudaGetDeviceProperties(&prop, device), "FFN properties");
+            const int sms = prop.multiProcessorCount;
+            const unsigned blocks = !prop.integrated && sms >= 64 && sms < 96 ? 64 : 96;
+            for (int nc = 1; nc <= 4; ++nc) {
+                cudaGraph_t graph = nullptr;
+                cudaGraphExec_t exec = nullptr;
+                ck(cudaStreamBeginCapture(s, cudaStreamCaptureModeThreadLocal), "capture FFN");
+                {
+                    const basalt::kernels::PdlScope scope(true, true);
+                    basalt::kernels::native_mxfp8_mmvq_relu2_q8_1(up, scr, dq, M, K, nc, 30.f, s);
+                    basalt::kernels::native_mxfp8_paired_mmvq(dw_p, dq, dy1, K, nc, s);
+                }
+                ck(cudaStreamEndCapture(s, &graph), "end capture FFN");
+                // The up grid has 128 blocks. Verify the down dispatch itself so a
+                // fallback cannot silently satisfy the numerical comparison.
+                size_t count = 0;
+                ck(cudaGraphGetNodes(graph, nullptr, &count), "count FFN nodes");
+                std::vector<cudaGraphNode_t> nodes(count);
+                ck(cudaGraphGetNodes(graph, nodes.data(), &count), "FFN nodes");
+                bool found = false;
+                for (auto node : nodes) {
+                    cudaGraphNodeType type{};
+                    ck(cudaGraphNodeGetType(node, &type), "FFN node type");
+                    if (type != cudaGraphNodeTypeKernel) continue;
+                    cudaKernelNodeParams params{};
+                    ck(cudaGraphKernelNodeGetParams(node, &params), "FFN launch");
+                    found |= params.gridDim.x == blocks && params.blockDim.x == 1024;
+                }
+                char what[128];
+                std::snprintf(what, sizeof what, "MXFP8 FFN graph T=%d: paired down grid %u x 1024", nc, blocks);
+                check(found, what);
+                ck(cudaGraphInstantiateWithFlags(&exec, graph, 0), "instantiate FFN");
+                bool exact = true;
+                for (int pass = 0; pass < 3; ++pass) {
+                    if (pass == 1) ck(cudaMemsetAsync(scr, 0, (size_t) nc * M / 32 * 36, s), "zero FFN input");
+                    else native_quantize_q8_1(dx + pass * M * nc, scr, M, nc, s);
+                    basalt::kernels::native_mxfp8_mmvq_relu2_q8_1(up, scr, dq, M, K, nc, 30.f, s);
+                    basalt::kernels::native_mxfp8_mmvq(dw, dq, dy0, K, M, nc, s);
+                    ck(cudaMemsetAsync(dq, 0x3c, nc * qrow, s), "poison FFN intermediate");
+                    ck(cudaMemsetAsync(dy1, 0xff, (nc + 1) * M * sizeof(float), s), "guard FFN output");
+                    ck(cudaGraphLaunch(exec, s), "replay FFN");
+                    ck(cudaStreamSynchronize(s), "sync FFN");
+                    const auto ref = host(dy0, nc * M), got = host(dy1, (nc + 1) * M);
+                    exact &= std::memcmp(ref.data(), got.data(), ref.size() * sizeof(float)) == 0 &&
+                             std::all_of(got.end() - M, got.end(), [](float v) { return std::isnan(v); });
+                }
+                std::snprintf(what, sizeof what, "MXFP8 FFN graph T=%d: changing masks vs dense down, bitwise and guard", nc);
+                check(exact, what);
+                if (bench) {
+                    const double us = cold_us([&] { ck(cudaGraphLaunch(exec, s), "bench FFN"); }, s);
+                    std::printf("  bench MXFP8 FFN graph T=%d %.2f us, %.1f logical weight GB/s (L2 cold)\n",
+                                nc, us, 2 * m.bytes.size() / (us * 1e3));
+                }
+                ck(cudaGraphExecDestroy(exec), "free FFN exec");
+                ck(cudaGraphDestroy(graph), "free FFN graph");
+            }
+            ck(cudaFree(up), "free FFN up");
+        }
         ck(cudaFree(ds), "f"); ck(cudaFree(dy1), "f"); ck(cudaFree(dy0), "f");
         ck(cudaFree(scr), "f"); ck(cudaFree(dq), "f"); ck(cudaFree(dx), "f"); ck(cudaFree(dw_p), "f");
         ck(cudaFree(dw), "f");

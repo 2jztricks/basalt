@@ -142,8 +142,9 @@ __global__ void __launch_bounds__(kThreads) latent_combine_kernel(const float* _
 // A vector owns four adjacent features throughout the ten-slot sum. Only the sums
 // cross shared memory, so the RMS still sees the same three features per thread.
 __device__ __forceinline__ void mapped_sums4(int r, int t, unsigned mask, const float* local,
-                                              const float* mapped, const float* weights, float (&v)[3]) {
+                                              const float* mapped, float gate, float (&v)[3]) {
     constexpr int k = 10, width = 3 * kThreads;
+    static_assert(width % (4 * 32) == 0);   // whole warps broadcast the gates
     __shared__ __align__(16) float sums[width];
     if (t < width / 4) {
         float4 x[k];
@@ -156,7 +157,7 @@ __device__ __forceinline__ void mapped_sums4(int r, int t, unsigned mask, const 
         float4 s = {};
 #pragma unroll
         for (int j = 0; j < k; ++j) {
-            const float w = weights[r * k + j];
+            const float w = __shfl_sync(0xffffffffu, gate, j);
             s.x += w * x[j].x;
             s.y += w * x[j].y;
             s.z += w * x[j].z;
@@ -177,6 +178,15 @@ __device__ __forceinline__ void combine_mapped(int r, int t, const float* local,
                                                const uint32_t* seq, const float* weights, const float* norm,
                                                float eps, float* out) {
     constexpr int k = 10, width = 3 * kThreads;
+    // The router and RMS scales are ready before the replies. Each warp holds
+    // one gate per source lane and each thread keeps its own three scales.
+    float gate = 0.f, scale[3];
+    if constexpr (Vector) {
+        const int lane = t & 31;
+        if (lane < k) gate = weights[r * k + lane];
+#pragma unroll
+        for (int c = 0; c < 3; ++c) scale[c] = norm[t + c * kThreads];
+    }
     unsigned remote = 0;
     if (t < 32) {
         const int e = t < k ? ids[r * k + t] : -1;
@@ -190,12 +200,12 @@ __device__ __forceinline__ void combine_mapped(int r, int t, const float* local,
     __syncthreads();
     float v[3] = {};
     if (Vector && mask) {
-        mapped_sums4(r, t, mask, local, mapped, weights, v);
+        mapped_sums4(r, t, mask, local, mapped, gate, v);
     } else {
 #pragma unroll
         for (int j = 0; j < k; ++j) {
             const int p = r * k + j;
-            const float w = weights[p];
+            const float w = Vector ? __shfl_sync(0xffffffffu, gate, j) : weights[p];
 #pragma unroll
             for (int c = 0; c < 3; ++c) {
                 const int i = p * width + t + c * kThreads;
@@ -210,7 +220,7 @@ __device__ __forceinline__ void combine_mapped(int r, int t, const float* local,
 #pragma unroll
     for (int c = 0; c < 3; ++c) {
         const int i = t + c * kThreads;
-        out[r * width + i] = v[c] * inv * norm[i];
+        out[r * width + i] = v[c] * inv * (Vector ? scale[c] : norm[i]);
     }
 }
 
@@ -620,6 +630,18 @@ void relu2(const float* x, float* y, int64_t n, float cap, void* stream) {
     if (n <= 0) return;
     bk::launch_pdl(relu2_kernel, dim3(elems_grid(n)), dim3(256), 0, (cudaStream_t) stream, x, y, n, cap);
     check("relu2");
+}
+
+// Start the cache reads only once the shared MLP has consumed its weights.
+// These are hints on the main stream. No remote or mapped data is read.
+static __global__ void prime_primary_kernel(const char* weights, int lines) {
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < lines; i += gridDim.x * blockDim.x)
+        asm volatile("prefetch.global.L2 [%0];" :: "l"(weights + i * 128) : "memory");
+}
+
+void prime_primary(const void* weights, int bytes, cudaStream_t stream) {
+    prime_primary_kernel<<<64, 256, 0, stream>>>(static_cast<const char*>(weights), bytes / 128);
+    check("prime_primary");
 }
 
 void latent_merge_mapped(const float* local, const float* mapped, const int32_t* ids, const unsigned long long* tab,

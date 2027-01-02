@@ -691,6 +691,10 @@ model::Result Mistral5Model::attach(const model::LoadRequest& req, std::vector<s
             catch (const std::exception& e) { return {model::Status::Error, std::string("mistral5: proxy calibration: ") + e.what()}; }
         }
     }
+    if (stripe && mtp_ && slots_ == 2) {
+        try { stripe->prepare_history(*this); }
+        catch (const std::exception& e) { return {model::Status::Error, std::string("mistral5: history projection: ") + e.what()}; }
+    }
     if (!shared_init(err)) return {model::Status::Error, "mistral5: " + err};
     for (int i = 0; i < slots_; ++i) {
         auto s = make_session(*this, err);

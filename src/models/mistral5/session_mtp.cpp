@@ -27,31 +27,43 @@ namespace bk = basalt::kernels;
 void mtp_embed_halves(const uint16_t* table, const int32_t* token, const float* h,
                       const float* we, const float* wh, float eps, float* out, void* stream);
 
-// The MTP caches of positions pos0 .. pos0 + rows: row i reads the embedding of next[i] and the final state h[i].
-bool Session::mtp_history(Work& w, int64_t pos0, int rows, const int32_t* next, const float* h, std::string& err, int32_t anchor, bool* prepared) {
+// A solo draft can append its anchor to the projection. Only the retained history enters the cache.
+int Session::mtp_inputs(Work& w, int64_t pos, int rows, const int32_t* next, const float* h, int32_t anchor) {
     const MtpWeights& mt = *m_.mtp();
     const int E = g_.n_embd;
     const bool chunk = &w != &w_;
+    constexpr int window = kMaxDrafts + 1;
+    const bool append = !chunk && anchor >= 0 && rows < w.R && rows < window &&
+                        h + (size_t) rows * E < tap_ + (size_t) win_rows_ * E &&
+                        E == 3072 && ds_.second_row && !w.prompt_rows(rows + 1);
+    const int projected = rows + int(append);
+    if (append) {
+        int32_t tokens[window];
+        std::copy_n(next, rows, tokens);
+        tokens[rows] = anchor;
+        stage(w, tokens, projected, pos);
+    } else if (chunk) prompt_->stage(next, rows, pos, stream_);
+    else stage(w, next, rows, pos);
+    embed_rows(m_.embedding(), w.io, projected, E, w.xr, stream_);
+    mtp_concat(w.xr, h, mt.enorm, mt.hnorm, g_.rms_eps, projected, E, w.proj, stream_);
+    return projected;
+}
+
+// The MTP caches of positions pos0 .. pos0 + rows: row i reads the embedding of next[i] and the final state h[i].
+bool Session::mtp_history(Work& w, int64_t pos0, int rows, const int32_t* next, const float* h, std::string& err,
+                          int32_t anchor, bool* prepared, int staged) {
+    const MtpWeights& mt = *m_.mtp();
+    const int E = g_.n_embd;
+    if (staged && (&w != &w_ || rows > w.R || (staged != rows && !(prepared && staged == rows + 1))))
+        throw std::runtime_error("invalid staged MTP history");
     for (int r0 = 0; r0 < rows; r0 += w.R) {
         const int n = std::min(w.R, rows - r0);
-        // A solo draft begins immediately after the retained history. Its
-        // source state follows the earlier states in [h_last_, tap_]. Append
-        // one row to this projection only. KV updates still cover exactly n.
-        const bool append = !chunk && prepared && anchor >= 0 && rows == n && n < w.R && n < 4 &&
-                            h + (size_t) n * E < tap_ + (size_t) win_rows_ * E &&
-                            E == 3072 && ds_.second_row && !w.prompt_rows(n + 1);
-        const int projected = n + int(append);
-        if (append) {
-            int32_t tokens[4];
-            std::copy_n(next, n, tokens);
-            tokens[n] = anchor;
-            stage(w, tokens, projected, pos0);
-        } else if (chunk) prompt_->stage(next + r0, n, pos0 + r0, stream_);
-        else stage(w, next + r0, n, pos0 + r0);
-        embed_rows(m_.embedding(), w.io, projected, E, w.xr, stream_);
-        mtp_concat(w.xr, h + (size_t) r0 * E, mt.enorm, mt.hnorm, g_.rms_eps, projected, E, w.proj, stream_);
-        mx8(w, mt.eh, w.proj, projected, w.xf);
-        if (append) {
+        int projected = staged;
+        if (!projected) {
+            projected = mtp_inputs(w, pos0 + r0, n, next + r0, h + (size_t) r0 * E, prepared && rows == n ? anchor : -1);
+            mx8(w, mt.eh, w.proj, projected, w.xf);
+        }
+        if (projected > n) {
             const auto code = cudaMemcpyAsync(ds_.second_row, w.xf + (size_t) n * E, (size_t) E * sizeof(float),
                                               cudaMemcpyDeviceToDevice, stream_);
             if (code != cudaSuccess) { err = cudaGetErrorString(code); return false; }
@@ -372,7 +384,8 @@ model::Result Session::draft_ready(int64_t pos, int& n, int32_t anchor, bool* pr
 model::Result Session::draft_begin(int32_t anchor, int64_t pos, int n) {
     if (m_.tp2()) return draft_begin_tp2(anchor, pos, n);
     bool prepared = false;
-    const bool solo = m_.stripe && n == 3 && !m_.adapters() && segs_.empty() && m_.slots() == 2 &&
+    // Both chain lengths consume the same anchor. Only the longer chain can pause.
+    const bool solo = m_.stripe && (n == 2 || n == 3) && !m_.adapters() && segs_.empty() && m_.slots() == 2 &&
                       m_.draft_map() && !sampling_.greedy && sampling_.temperature > 0.f;
     if (model::Result r = draft_ready(pos, n, anchor, solo ? &prepared : nullptr); !r.ok() || n == 0) return r;
     std::string err;

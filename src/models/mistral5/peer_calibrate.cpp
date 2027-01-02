@@ -5,6 +5,8 @@
 
 #include <utility>
 
+#include <cstring>
+
 namespace basalt::models::mistral5::asym {
 // Time on the primary timeline, including the hand-off and the read back from mapped memory.
 // These buffers are private to attach. No request, KV, expert placement or graph is used for calibration.
@@ -70,6 +72,100 @@ void Stripe::release_vocab() noexcept {
     if (transit) cudaFreeHost(std::exchange(transit, nullptr));
     scores = nullptr;
     kept = 0;
+}
+
+// The return buffer fits both the concatenated Q8 input and the FP32 result.
+// The peer consumes the entire input into private scratch before overwriting it.
+void Stripe::publish_history(const void* codes, int rows, cudaStream_t stream) {
+    static_assert(2 * qbytes <= K * sizeof(float));
+    if (!share_history(rows)) throw std::runtime_error("invalid history projection width");
+    move_rows(codes, y0, 2 * qbytes, 2 * qbytes, rows, stream);
+    check(cudaEventRecord(sent, stream), "history publish");
+}
+
+void Stripe::project_history(float* out, int rows, cudaStream_t stream) {
+    if (!share_history(rows)) throw std::runtime_error("invalid history projection width");
+    kernels::PdlScope plain(false);
+    try {
+        core::OnDevice on(helper);
+        if (!on.ok()) throw std::runtime_error("history helper unavailable");
+        check(cudaStreamWaitEvent(compute, sent), "history input");
+        move_rows(y1, dy, 2 * qbytes, 2 * qbytes, rows, compute);
+        kernels::native_mxfp8_mmvq(history_eh, dy, static_cast<float*>(y1), 2 * K, K, rows, compute);
+        check(cudaEventRecord(computed, compute), "history result");
+    } catch (...) {
+        core::OnDevice on(helper);
+        if (on.ok()) (void) cudaStreamSynchronize(compute);
+        throw;
+    }
+    const auto joined_history = cudaStreamWaitEvent(stream, computed);
+    if (joined_history != cudaSuccess) {
+        (void) cudaEventSynchronize(computed);
+        check(joined_history, "history join");
+    }
+    move_rows(y0, out, K * 4, K * 4, rows, stream);
+}
+
+// Attach after the expert tier and the verification proxy have taken their space.
+// Keep the full native product on both devices, including its reduction order.
+void Stripe::prepare_history(const Mistral5Model& m) {
+    const auto& eh = m.mtp()->eh;
+    if (!eh.w || eh.paired || eh.rows != K || eh.K != 2 * K) return;
+    constexpr size_t bytes = size_t(K) * 2 * rowbytes;
+    kernels::PdlScope plain(false);
+    Probe p;
+    try {
+        allocate(cudaMalloc(&p.output, cap * 2 * K * sizeof(float)), "history probe");
+        allocate(cudaMalloc(&p.codes, cap * 2 * qbytes), "history codes");
+        core::OnDevice on(helper);
+        if (!on.ok()) return;
+        cudaDeviceProp prop{};
+        check(cudaGetDeviceProperties(&prop, helper), "history capability");
+        if (!core::cuda_cc_is_ours(prop.major, prop.minor)) return;
+        size_t free, total;
+        check(cudaMemGetInfo(&free, &total), "history headroom");
+        if (free < (640ull << 20) + bytes) {
+            basalt::log::info("basalt mistral5", "peer MTP history local, insufficient helper space");
+            return;
+        }
+        allocate(cudaMalloc(&history_eh, bytes), "history weights");
+    } catch (const NoSpace&) {
+        history_eh = nullptr;
+        basalt::log::info("basalt mistral5", "peer MTP history local, allocation unavailable");
+        return;
+    }
+    std::vector<uint8_t> weights(bytes);
+    check(cudaMemcpy(weights.data(), eh.w, bytes, cudaMemcpyDeviceToHost), "history source");
+    {
+        core::OnDevice on(helper);
+        check(cudaMemcpy(history_eh, weights.data(), bytes, cudaMemcpyHostToDevice), "history destination");
+        check(cudaStreamSynchronize(nullptr), "history upload");
+    }
+    bool exact = true;
+    std::vector<float> signal(cap * 2 * K);
+    for (size_t i = 0; i < signal.size(); ++i) signal[i] = float(int((i * 73) % 257) - 128) / 128.f;
+    check(cudaMemcpyAsync(p.output, signal.data(), signal.size() * sizeof(float), cudaMemcpyHostToDevice, edge), "history input");
+    kernels::native_quantize_q8_1(p.output, p.codes, 2 * K, cap, edge);
+    for (int rows = 1; rows <= cap; ++rows) {
+        kernels::native_mxfp8_mmvq(eh.w, p.codes, p.output, 2 * K, K, rows, edge);
+        check(cudaStreamSynchronize(edge), "history reference");
+        const auto reference = p.snapshot(rows * K);
+        std::memset(hy, 0xff, rows * K * sizeof(float));
+        check(cudaMemsetAsync(p.output, 0xff, rows * K * sizeof(float), edge), "history clear");
+        publish_history(p.codes, rows, edge);
+        project_history(p.output, rows, edge);
+        check(cudaStreamSynchronize(edge), "history probe result");
+        if (p.snapshot(rows * K) != reference) {
+            exact = false;
+            break;
+        }
+    }
+    if (!exact) {
+        core::OnDevice on(helper);
+        check(cudaFree(history_eh), "release history weights");
+        history_eh = nullptr;
+    }
+    basalt::log::info("basalt mistral5", "peer MTP history projection exact=%d", int(exact));
 }
 
 void Stripe::prepare_vocab(const Mistral5Model& m) {
@@ -142,25 +238,57 @@ void Stripe::prepare_vocab(const Mistral5Model& m) {
                              cudaMemcpyDeviceToHost), "probe cutoffs");
             return bytes;
         };
-        const auto golden = snapshot();
-        int chosen = 0;
+        auto golden = snapshot();
+        const auto poison = [&](int n) {
+            std::memset(transit, 0xff, size_t(cols) * n * sizeof(float));
+            check(cudaMemsetAsync(p.output, 0xff, size_t(cols) * v * sizeof(float), edge), "poison output");
+            check(cudaMemsetAsync(kernels::mx_vhead_cutoffs(m.vhead_scratch()), 0xff, cols * sizeof(float), edge),
+                  "poison cutoffs");
+        };
+        int chosen = 0, first = 0;
         float best = local;
         for (int part = 1; part <= 6; ++part) {
-            int n = (kept * (part + 4) / 16) / 2048 * 2048;
+            const int n = (kept * (part + 4) / 16) / 2048 * 2048;
             if (n == 0 || n == send[cols - 1]) continue;
             send[cols - 1] = n;
-            // Do not allow a stale last column to pass the parity test.
-            check(cudaMemsetAsync(p.output, 0xff, size_t(cols) * v * sizeof(float), edge), "poison output");
-            const float ms = measure();
-            const bool exact = snapshot() == golden;
-            basalt::log::info("basalt mistral5", "peer score test cols=%d n=%d ms=%.4f exact=%d", cols,n,ms,int(exact));
-            if (ms < best && use_helper(local, ms) && exact) {
-                best = ms; chosen = n;
+            // Hide the first transfer under the last quarter of the helper scan.
+            // Keep the one-piece result as a measured alternative at each split.
+            const int cut = cols > 1 ? (n * 3 / 4) / 2048 * 2048 : 0;
+            for (int packet : {0, cut}) {
+                first_packet[cols - 1] = packet;
+                poison(n);
+                const float ms = measure();
+                const bool exact = snapshot() == golden;
+                basalt::log::info("basalt mistral5", "peer %s test cols=%d n=%d ms=%.4f exact=%d first=%d",
+                                  packet ? "packet" : "score", cols, n, ms, int(exact), packet);
+                if (ms < best && use_helper(local, ms) && exact) {
+                    best = ms;
+                    chosen = n;
+                    first = packet;
+                }
+                if (!cut) break;
             }
         }
         send[cols - 1] = chosen;
-        basalt::log::info("basalt mistral5", "peer proxy cols=%d cap=%d chosen=%d local=%.4f ms result=%.4f ms",
-                          cols, kept, chosen, local, best);
+        first_packet[cols - 1] = first;
+        if (first) {
+            // The depth margin can hide a wrong top-64 bin. Independently
+            // check the winner with depth zero and one poisoned, untimed pass.
+            kernels::mx_vhead_score(m.vproxy(), p.codes, p.output, K, v, cols, m.vhead_scratch(), edge);
+            check(cudaStreamSynchronize(edge), "plain cutoff reference");
+            golden = snapshot();
+            poison(chosen);
+            readout(m, p.codes, p.output, cols, 0.f, edge, true);
+            check(cudaStreamSynchronize(edge), "plain cutoff check");
+            if (snapshot() != golden) {
+                basalt::log::warn("basalt mistral5", "peer packet cutoff mismatch cols=%d, using local scores", cols);
+                send[cols - 1] = chosen = 0;
+                first_packet[cols - 1] = first = 0;
+                best = local;
+            }
+        }
+        basalt::log::info("basalt mistral5", "peer proxy cols=%d cap=%d chosen=%d local=%.4f ms result=%.4f ms first=%d",
+                          cols, kept, chosen, local, best, first);
     }
 }
 
@@ -278,7 +406,21 @@ bool Stripe::calibrate(const Mistral5Model& model, const std::vector<const uint8
                 if (probe.snapshot(rows * N) != reference) light = 0;
             }
         }
-        feedback[rows - 1] = Balance(d, light);
+        auto& balance = feedback[rows - 1];
+        balance = Balance(d, light);
+        // A three-row window can also queue experts behind the projection.
+        // Start on the smaller checked cut only if it still beats the local
+        // projection. Retain the full-cut measurement and the replay choices.
+        if (d.routed && light && (rows == cap || start_with_light(rows, profile, light))) {
+            for (int i = 1; i < balance.used; ++i) {
+                const auto& choice = balance.choices[i];
+                if (choice.plain != d.plain || choice.dense != d.dense || choice.routed != light) continue;
+                balance.winner = i;
+                basalt::log::info("basalt mistral5", "peer initial rows=%d profile=%d routed=%d startup=%d",
+                                  rows, i, choice.routed, d.routed);
+                break;
+            }
+        }
         active |= d.active();
         basalt::log::info("basalt mistral5", "peer plan rows=%d plain=%d routed=%d dense=%d cap=%d",
                           rows, d.plain, d.routed, int(d.dense), take);

@@ -28,6 +28,10 @@ int main() {
     test(p.choose(false) == 4608 && p.choose(true) == 3584, "keep helper headroom on routed blocks");
     p.split = {81, 0, 0, 0, 0, 0};
     test(p.choose(false) == 2048, "one size fits");
+    test(start_with_light(3, p, 2048) && !start_with_light(2, p, 2048) && !start_with_light(3, p, 2560) &&
+             !start_with_light(3, p, 1536) && !start_with_light(3, p, 0), "only measured winning short suffixes start light");
+    p.split[0] = 98;
+    test(!start_with_light(3, p, 2048), "keep the default profile if the smaller probe is marginal");
     p.local = 0;
     test(p.choose(false) == 0, "missing local reference");
     for (int i = 0; i < cuts; ++i) {

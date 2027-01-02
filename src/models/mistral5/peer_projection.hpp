@@ -26,7 +26,7 @@ namespace asym {
 // Shared by the sessions of one model. Only unbatched windows use these buffers.
 class Stripe {
     static constexpr int K = input, N = 18432, cap = 4, rowbytes = stride, qbytes = K / 32 * 36;
-    int take = 0, prefetch_blocks = 0;
+    int take = 0, prefetch_blocks = 0, early_rows = 0;
     Division plan[cap]{};
     Balance feedback[cap]{};
     cudaEvent_t started = nullptr, finished = nullptr;
@@ -46,11 +46,12 @@ class Stripe {
     float *scores = nullptr, *transit = nullptr;
     cudaStream_t collect = nullptr;
     cudaEvent_t collected = nullptr;
-    int kept = 0, send[cap]{};
+    int kept = 0, send[cap]{}, first_packet[cap]{};
     void* aux = nullptr;
     void prepare_vocab(const Mistral5Model& m);
     void release_vocab() noexcept;
     uint8_t* slab = nullptr;
+    uint8_t* history_eh = nullptr;
     void* hidden = nullptr;
     float* odd = nullptr;
     std::unordered_map<const void*, uint8_t*> shards;
@@ -63,6 +64,7 @@ public:
         if (helper >= 0) {
             core::OnDevice on(helper);
             if (compute) cudaStreamSynchronize(compute);
+            if (history_eh) cudaFree(history_eh);
             if (slab) cudaFree(slab);
             if (hidden) cudaFree(hidden);
             if (buf) cudaFree(buf);
@@ -93,6 +95,11 @@ public:
         helper = m.tier()->peer()->device();
         // A direct peer may already be polling on the helper. A cooperative
         // projection needs the whole grid resident, so leave that link alone.
+        // Keep the edge work to one CTA per pair of primary SMs, on full
+        // output tiles. The helper suffix is still chosen independently.
+        int sms = 0;
+        check(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, primary), "primary SMs");
+        early_rows = (std::min)(sms / 2, 128) * 16;
         int accessible = 0;
         check(cudaDeviceCanAccessPeer(&accessible, helper, primary), "peer link");
         if (accessible) return false;
@@ -252,6 +259,10 @@ private:
 
 public:
     Mx8 next_gdp_prefix(const Mistral5Model& m, int rows, size_t bi) const;
+    void prepare_history(const Mistral5Model& m);
+    bool share_history(int rows) const { return history_eh && rows > 0 && rows <= cap; }
+    void publish_history(const void* codes, int rows, cudaStream_t stream);
+    void project_history(float* out, int rows, cudaStream_t stream);
     void tune_proxy(const Mistral5Model& m) {
         try { prepare_vocab(m); }
         catch (const NoSpace&) { for (int& n : send) n = 0; }
@@ -263,7 +274,7 @@ public:
         const auto& head = m.head();
         kernels::PdlScope plain(false);
         const int n = send[cols - 1], pitch = (int)head.rows;
-        const size_t bytes = size_t(n) * sizeof(float);
+        const int first = first_packet[cols - 1];
         // Only a few KiB of readout codes. Keep both halves on the same
         // paths as the peer projection, with the original publish event.
         static_assert(qbytes % 16 == 0);
@@ -271,24 +282,32 @@ public:
         if (tiled) move_rows(q, x0, qbytes, qbytes, cols, stream);
         else check(cudaMemcpyAsync(hx, q, qbytes * cols, cudaMemcpyDeviceToHost, stream), "vocab input");
         check(cudaEventRecord(sent, stream), "vocab publish");
-        {
-            core::OnDevice on(helper);
-            check(cudaStreamWaitEvent(compute, sent), "vocab wait");
-            if (tiled) move_rows(x1, dx, qbytes, qbytes, cols, compute);
-            else check(cudaMemcpyAsync(dx, hx, qbytes * cols, cudaMemcpyHostToDevice, compute), "vocab receive");
-            kernels::mx_vhead_slab(vocab, kept, kept - n, dx, scores, n, n, cols, aux, compute);
-
-            check(cudaEventRecord(computed, compute), "vocab result");
-        }
-        // The helper's result occupies a disjoint suffix in each column.
-        // Transfer it as soon as the peer finishes, beside the main scan.
-        check(cudaStreamWaitEvent(collect, computed), "readout team");
-        check(cudaMemcpy2DAsync(out + pitch - n, pitch * sizeof(float), transit, bytes, bytes, cols,
-                                cudaMemcpyHostToDevice, collect), "vocab collect");
+        // Pack each piece by column in the existing mapped buffer. Each wait
+        // captures its own record before the same event is used for the next piece.
+        const auto packet = [&](int offset, int count) {
+            const size_t base = size_t(offset) * cols;
+            {
+                core::OnDevice on(helper);
+                if (!offset) {
+                    check(cudaStreamWaitEvent(compute, sent), "vocab wait");
+                    if (tiled) move_rows(x1, dx, qbytes, qbytes, cols, compute);
+                    else check(cudaMemcpyAsync(dx, hx, qbytes * cols, cudaMemcpyHostToDevice, compute), "vocab receive");
+                }
+                kernels::mx_vhead_slab(vocab, kept, kept - n + offset, dx, scores + base, count, count, cols,
+                                       first ? nullptr : aux, compute, first != 0);
+                check(cudaEventRecord(computed, compute), "vocab result");
+            }
+            const size_t bytes = size_t(count) * sizeof(float);
+            check(cudaStreamWaitEvent(collect, computed), "readout team");
+            check(cudaMemcpy2DAsync(out + pitch - n + offset, pitch * sizeof(float), transit + base,
+                                    bytes, bytes, cols, cudaMemcpyHostToDevice, collect), "vocab collect");
+        };
+        if (first) packet(0, first);
+        packet(first, n - first);
         check(cudaEventRecord(collected, collect), "readout suffix");
-        kernels::mx_vhead_slab(m.vproxy(), pitch, 0, q, out, pitch - n, pitch, cols, m.vhead_scratch(), stream);
+        kernels::mx_vhead_slab(m.vproxy(), pitch, 0, q, out, pitch - n, pitch, cols, m.vhead_scratch(), stream, first != 0);
         check(cudaStreamWaitEvent(stream, collected), "vocab join");
-        kernels::mx_vhead_recut(out, pitch, cols, m.vhead_scratch(), depth, stream);
+        kernels::mx_vhead_recut(out, pitch, cols, m.vhead_scratch(), depth, stream, first ? pitch - n : 0);
         if (!probe) kernels::mx_vhead_rescore(head.w, q, out, K, pitch, cols, m.vhead_scratch(), stream);
 
     }
@@ -334,13 +353,20 @@ public:
         if (pre != next.end()) bring(pre->second + (size_t)(take - n) * rowbytes, n * rowbytes, prefetch_blocks, compute);
     }
     const float* product(const Mx8& m, const void* q, float* y, int rows, cudaStream_t st, const float* xa, const uint16_t* ab_w,
-                         float* ab, int& n) {
+                         float* ab, int& n, bool separate_projection) {
         if (m.w != pending) throw std::runtime_error("unmatched projection");
         kernels::PdlScope plain(false);
         n = helper_rows(m.w, rows);
         check(cudaStreamWaitEvent(edge, sent), "wait activation");
+        // The doorbell needs xr and the latent plane. During a solo
+        // window the input projection is separately allocated. Its first
+        // complete tiles can run directly after sent and join through the
+        // same coefficient event. Leave prompt overlays and fallback alone.
+        const int lead = separate_projection && n > 0 && early_rows < N - n ? early_rows : 0;
+        if (lead) four_grid(m.w, q, y, lead, N, rows, edge);
         kernels::bf16_gemv_fp32_mmvf_multi(xa, K, ab_w, ab, 96, K, 96, rows, edge);
-        four_grid(m.w, q, y, N - n, N, rows, st);
+        const auto* local = reinterpret_cast<const uint8_t*>(m.w) + size_t(lead) * rowbytes;
+        four_grid(local, q, y + lead, N - n - lead, N, rows, st);
         check(cudaStreamWaitEvent(st, computed), "wait helper");
         check(cudaEventRecord(joined, edge), "join coefficients");
         check(cudaStreamWaitEvent(st, joined), "wait coefficients");

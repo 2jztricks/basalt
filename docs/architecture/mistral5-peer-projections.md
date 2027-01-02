@@ -73,6 +73,16 @@ and cutoff values against the primary for each width and measures transfer time.
 The primary retains all weights, combines the scores and runs the final rescore.
 An older peer can keep its projection and expert work without this extra step.
 
+For a two-slot session with one active decoder, the peer can project the retained
+MTP history while the primary commits recurrent state. Startup checks the result
+byte for byte against the primary at widths one through four. A mismatch or
+insufficient peer memory keeps history local. Only retained rows enter the cache.
+The optional anchor uses the same four-row limit as the local projection.
+
+The vocabulary probe also times a two-part transfer. The primary can process the
+first part while the helper finishes the second. It checks the cutoff at zero
+margin before using this schedule.
+
 An eligible solo, sampled, four-row window can defer its last proposal. The engine
 copies the fixed-cost policy and applies the same observation it will receive at the
 end of the window. It omits the proposal only if the previous proposal already

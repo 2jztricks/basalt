@@ -200,7 +200,7 @@ __device__ __forceinline__ void emit_vscore_max(float& vmax, int lane, int ocol,
 }
 
 // Approximate logits of every row into y for 1..8 columns, persistent blocks of WARPS warps.
-template <int N_IN, int NC>
+template <int N_IN, int NC, bool Streamed = false>
 __global__ void __launch_bounds__(v_warps(N_IN) * WARP) mx_vscore_kernel(const uint4* __restrict__ wq,
                                                                           const uint4* __restrict__ sc,
                                                                           const Q81Block* __restrict__ x,
@@ -261,7 +261,9 @@ __global__ void __launch_bounds__(v_warps(N_IN) * WARP) mx_vscore_kernel(const u
     }
     __syncthreads();
     const int orow = tid & 15, ocol = tid >> 4;
-    const int chunk = max(1, n_tiles / VTARGET);
+    // A streamed prefix uses the full head's histogram geometry. Packed peer
+    // pieces only produce scores. Their tile stride need not match the primary's.
+    const int chunk = max(1, (Streamed ? int(ld_y) / 16 : n_tiles) / VTARGET);
     int sub = 0;
     float vmax = __int_as_float(0xff800000);
     for (; tile < n_tiles; tile += gridDim.x) {
@@ -304,16 +306,19 @@ __global__ void __launch_bounds__(v_warps(N_IN) * WARP) mx_vscore_kernel(const u
 #pragma unroll
             for (int w = 1; w < WARPS; ++w) v += red[w][orow][ocol];
             y[(size_t) ocol * (size_t) ld_y + (size_t) tile * 16 + orow] = v;
-            vmax = fmaxf(vmax, v);
+            if (!Streamed || vs) vmax = fmaxf(vmax, v);
         }
         __syncthreads();
 #pragma unroll
         for (int j = 0; j < QPW; ++j) { cw[j] = nw[j]; cs[j] = ns[j]; }
-        if (++sub == chunk) {
+        if ((!Streamed || vs) && ++sub == chunk) {
             emit_vscore_max<NC>(vmax, lane, ocol, vs);
             sub = 0;
         }
     }
+    // Leave incomplete groups to the joined scan, including any group
+    // straddling the cut. Only the joined scan finalizes and clears the bins.
+    if constexpr (Streamed) return;
     if (sub > 0) emit_vscore_max<NC>(vmax, lane, ocol, vs);
     __shared__ bool last;
     __syncthreads();
@@ -762,8 +767,8 @@ void vproxy_pack_dispatch(const void* mxfp8_rows, int64_t n, void* proxy, cudaSt
 
 
 // Preserve the primary kernel's disjoint groups, including the last partial group.
-// Per-shard estimates have already been written, but neither local cutoff is used.
-__global__ void recut_proxy(const float* y, int n_out, int NC, VScratch* vs, float depth, int primary_grid) {
+// Skip exactly the consecutive groups already counted by the primary.
+__global__ void recut_proxy(const float* y, int n_out, int NC, VScratch* vs, float depth, int primary_grid, int skip) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
     constexpr int WARPS = 4;
     int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
@@ -771,7 +776,8 @@ __global__ void recut_proxy(const float* y, int n_out, int NC, VScratch* vs, flo
     float vmax = __int_as_float(0xff800000);
     // Each CTA reproduces one whole histogram chunk of the original
     // persistent scan. Keep the primary grid stride, even for the short tail.
-    int first = (blockIdx.x / primary_grid) * (chunk * primary_grid) + blockIdx.x % primary_grid;
+    const int group = skip + blockIdx.x;
+    const int first = (group / primary_grid) * (chunk * primary_grid) + group % primary_grid;
     for (int j = 0, tile = first; j < chunk && tile < n_tiles; ++j, tile += primary_grid) {
         if (ocol < NC) vmax = fmaxf(vmax, y[(size_t) ocol * n_out + 16 * tile + (tid & 15)]);
     }
@@ -879,25 +885,32 @@ void vhead_check(const char* what) {
 }  // namespace
 
 void mx_vhead_slab(const void* proxy, int total, int start, const void* x, float* out, int rows, int pitch,
-                   int cols, void* scratch, void* stream) {
+                   int cols, void* scratch, void* stream, bool streamed) {
     const auto* wq = (const uint4*)((const char*)proxy + (size_t)start * 768);
     const auto* sc = (const uint4*)((const char*)proxy + (size_t)total * 768 + (size_t)start * 192);
-    const unsigned grid = vscore_grid<3072>(rows);
+    const unsigned grid = vscore_grid<3072>(streamed && scratch ? pitch : rows);
     const auto st = (cudaStream_t) stream;
-#define PEER_VS(N) launch_pdl(mx_vscore_kernel<3072, N>, dim3(grid), dim3(256), 0, st, wq, sc, (const Q81Block*)x, out, rows, (VScratch*)scratch, (const int*)nullptr, (int64_t)pitch, 0.f)
+    const auto launch = [&](auto kernel) {
+        launch_pdl(kernel, dim3(grid), dim3(256), 0, st, wq, sc, (const Q81Block*)x, out, rows,
+                   (VScratch*)scratch, (const int*)nullptr, (int64_t)pitch, 0.f);
+    };
     switch (cols) {
-        case 1: PEER_VS(1); break;
-        case 2: PEER_VS(2); break;
-        case 3: PEER_VS(3); break;
-        case 4: PEER_VS(4); break;
+        case 1: launch(streamed ? mx_vscore_kernel<3072, 1, true> : mx_vscore_kernel<3072, 1>); break;
+        case 2: launch(streamed ? mx_vscore_kernel<3072, 2, true> : mx_vscore_kernel<3072, 2>); break;
+        case 3: launch(streamed ? mx_vscore_kernel<3072, 3, true> : mx_vscore_kernel<3072, 3>); break;
+        case 4: launch(streamed ? mx_vscore_kernel<3072, 4, true> : mx_vscore_kernel<3072, 4>); break;
     }
-#undef PEER_VS
     vhead_check("peer score");
 }
-void mx_vhead_recut(const float* out, int rows, int cols, void* scratch, float depth, void* stream) {
+void mx_vhead_recut(const float* out, int rows, int cols, void* scratch, float depth, void* stream, int prefix) {
     const int g = vscore_grid<3072>(rows), tiles = rows / 16;
     const int per = g * std::max(1, tiles / VTARGET);
-    recut_proxy<<<g * ((tiles + per - 1) / per),128,0,(cudaStream_t)stream>>>(out, rows, cols, (VScratch*)scratch, depth,g);
+    // Each full band covers g groups. In the last band only tiles in its
+    // last stride finish a group, one per block in increasing block order.
+    const int t = prefix / 16;
+    const int skip = t / per * g + std::max(0, t % per - (per - g));
+    const int blocks = g * ((tiles + per - 1) / per) - skip;
+    recut_proxy<<<blocks, 128, 0, (cudaStream_t) stream>>>(out, rows, cols, (VScratch*)scratch, depth, g, skip);
     vhead_check("peer histogram");
 }
 

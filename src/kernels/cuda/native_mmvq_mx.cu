@@ -723,8 +723,14 @@ void native_mxfp8_paired_mmvq(const uint8_t* w, const void* xq, float* y, int n_
     const auto s = static_cast<cudaStream_t>(stream);
     if (ncols <= 4) {
         if (n_in == 2048)       launch_pdl(pair_down<2048>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
-        else if (n_in == 4096)  launch_pdl(pair_down<4096, 2>, dim3(96), dim3(1024), 0, s, w, x, y, ncols);
-        else if (n_in == 6144)  launch_pdl(pair_down<6144>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
+        else if (n_in == 4096) {
+            // Share a third tile only when it brings the 32-warp grid down to one wave.
+            const auto dev = device_info(s);
+            if (!dev.integrated && dev.sms >= 64 && dev.sms < 96)
+                launch_pdl(pair_down<4096, 3>, dim3(64), dim3(1024), 0, s, w, x, y, ncols);
+            else
+                launch_pdl(pair_down<4096, 2>, dim3(96), dim3(1024), 0, s, w, x, y, ncols);
+        } else if (n_in == 6144)  launch_pdl(pair_down<6144>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
         else                    launch_pdl(pair_down<12288>, dim3(192), dim3(512), 0, s, w, x, y, ncols);
     } else if (ncols <= 8) {
         launch_pdl(mx_mmvq_kernel<46, 1, 16, false, 16, 0, true>, dim3(192), dim3(512), 0, s, w, x, y, n_in, 3072, 3072, ncols);

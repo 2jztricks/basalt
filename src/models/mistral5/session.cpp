@@ -11,6 +11,7 @@
 #include "basalt/kernels/logprobs.hpp"
 #include "basalt/kernels/native_mmvq.hpp"
 #include "models/mistral5/experts.hpp"
+#include "models/mistral5/peer_projection.hpp"
 #include "models/mistral5/prompt.hpp"
 
 #include <algorithm>
@@ -578,6 +579,19 @@ bool Session::settle(int64_t pos, std::string& err, int32_t anchor, bool* prepar
         drain.st = side_;
     }
     try {
+        // Publish the solo MTP input before the independent state update. Its event lets
+        // the helper run beside the commit without capturing a session's history pointers.
+        int staged = 0;
+        if (anchor >= 0 && m_.stripe && m_.stripe->share_history(win_rows_) && !win_inplace_ &&
+            win_row0_ == 0 && !batch_logits_ && segs_.empty() && !m_.batch().hist.on &&
+            from < to && to - from <= w_.R && (n < win_rows_ || !graphs_.empty())) {
+            const size_t first = (size_t) (from + 1 - win_pos_);
+            const int history = int(to - from);
+            staged = mtp_inputs(w_, from, history, win_tok_.data() + first, h_last_ + first * g_.n_embd,
+                                prepared ? anchor : -1);
+            bk::native_quantize_q8_1(w_.proj, w_.xq, 2 * g_.n_embd, staged, stream_);
+            m_.stripe->publish_history(w_.xq, staged, stream_);
+        }
         if (n < win_rows_ && stride > kRows) {
             // The multi-layer replay uses the batch stride. Replay a wider partial record one layer at a time.
             const size_t sf = (size_t) gs.heads * kGdpV * kGdpK;
@@ -605,8 +619,9 @@ bool Session::settle(int64_t pos, std::string& err, int32_t anchor, bool* prepar
                 // State i predicts token i+1. The previous state sits immediately before the window's taps.
                 const size_t first = (size_t) (from + 1 - win_pos_);
                 const float* h = h_last_ + first * g_.n_embd;
-                if (!history_queue(from, (int) (to - from), win_tok_.data() + first, h) &&
-                    !mtp_history(w_, from, (int) (to - from), win_tok_.data() + first, h, err, anchor, prepared)) {
+                if (staged) m_.stripe->project_history(w_.xf, staged, stream_);
+                if ((staged || !history_queue(from, (int) (to - from), win_tok_.data() + first, h)) &&
+                    !mtp_history(w_, from, (int) (to - from), win_tok_.data() + first, h, err, anchor, prepared, staged)) {
                     stale_ = true;
                     return false;
                 }

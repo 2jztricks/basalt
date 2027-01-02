@@ -91,6 +91,29 @@ void test_idx_scores_parity(cudaStream_t st) {
     float* d_q = dev(q_raw);
     float* d_qf = zeros<float>((size_t) n_wide * kH * kIdxDim);
     float* d_qw = zeros<float>((size_t) n_wide * kH);
+    for (auto fmt : {KvFmt::Int8, KvFmt::Fp8, KvFmt::Bf16}) {
+        for (int rows = 1; rows <= 4; ++rows) for (int stride : {0, 1280}) {
+            SdsaCache ref{}, got{};
+            ref.fmt = got.fmt = fmt;
+            ref.cs = got.cs = stride;
+            constexpr int bytes = 1280 * 8;
+            auto* a = zeros<uint8_t>(bytes);
+            auto* b = zeros<uint8_t>(bytes);
+            ref.kv = a; got.kv = b;
+            ref.idx = a + (stride ? 1056 : 8 * 1024);
+            got.idx = b + (stride ? 1056 : 8 * 1024);
+            kv_store(d_kw, d_kw + 256, 512, d_kpos + 2, rows, ref, st);
+            idx_prepare(nullptr, d_kw, kIdxDim + kH, d_kn, d_kb, 1e-6f, d_kpos + 2, rows, 0, 0.f, ref, nullptr, nullptr, st);
+            store_prefix_keys(d_kw, d_kw + 256, 512, d_kpos + 2, rows, got, d_kw, kIdxDim + kH, d_kn, d_kb, 1e-6f, st);
+            std::vector<uint8_t> av(bytes), bv(bytes);
+            ck(cudaStreamSynchronize(st), "prefix keys");
+            ck(cudaMemcpy(av.data(), a, bytes, cudaMemcpyDeviceToHost), "prefix keys ref");
+            ck(cudaMemcpy(bv.data(), b, bytes, cudaMemcpyDeviceToHost), "prefix keys got");
+            if (av != bv) throw std::runtime_error("joint KV index mismatch");
+            cudaFree(a); cudaFree(b);
+        }
+    }
+    std::printf("joint KV index parity passed\n");
     idx_prepare(nullptr, d_kw, kIdxDim + kH, d_kn, d_kb, 1e-6f, d_kpos, (int) n_keys, 0, 0.04419417f, cache, nullptr,
                 nullptr, st);
     idx_prepare(nullptr, d_kw, kIdxDim + kH, d_kn, d_kb, 1e-6f, d_kpos, (int) n_keys, 0, 0.04419417f, strided, nullptr,
