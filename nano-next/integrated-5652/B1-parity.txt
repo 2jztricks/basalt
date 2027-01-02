@@ -1,0 +1,539 @@
+ok   no shared windows cannot establish parity
+ok   a pair respects its shared row limit
+ok   a fourth-row mismatch with the leader reversed fails the batch check
+ok   sound: the check runs
+ok   sound: windows were compared
+ok   sound: no difference in any pass
+ok   sound: the check passes
+ok   sound: the report has the control pass line
+ok   sound: the summary names the control count, PASSED
+ok   staged: the check runs
+ok   staged: the staged pass runs
+ok   staged: stage 0 then stage 1 equals decode_batch (0 differ)
+ok   staged: the overlapped pass runs
+ok   staged: the overlapped pass is bitwise the alone run
+ok   narrow: every window fits its own session
+ok   narrow: the one-row slot leaves the two- and three-row slots at their own widths
+ok   overwritten hand-off: the check runs
+ok   overwritten hand-off: the alone, control and staged passes agree
+ok   overwritten hand-off: the overlapped pass differs
+ok   overwritten hand-off: the summary names the overlapped count
+ok   overwritten hand-off: the check fails
+ok   late commit: the check runs
+ok   late commit: the check fails
+ok   late commit: a session does not repeat itself alone
+ok   late commit: the control pass differs
+ok   late commit: the summary names the control count, FAILED
+ok   late commit after batch calls: the check runs
+ok   late commit after batch calls: alone windows repeat
+ok   late commit after batch calls: the first company pass matches the alone windows
+ok   late commit after batch calls: only the control pass shows it
+ok   late commit after batch calls: the check fails through the control count
+ok   late commit after batch calls: the summary names the control count
+ok   pick_failure_message preserves draw() error
+ok   pick_failure_message formats host_sync CUDA error with context
+ok   pick_failure_message prefers draw() error over fallback detail
+ok   pick_failure_message stays clean without detail
+ok   pick_failure_message formats TP timeout context
+PASSED
+capture_or_direct_test: ok
+graph_capture_exception_test: record propagates the body's exception ok
+graph_capture_exception_test: the failed capture recorded nothing ok
+graph_capture_exception_test: begin after a throwing body ok
+graph_capture_exception_test: end after a throwing body ok
+graph_capture_exception_test: launch after a throwing body ok
+graph_capture_exception_test: wait after a throwing body ok
+graph_capture_exception_test: the replayed graph wrote the memset ok
+graph_capture_exception_test: record after a throwing body ok
+graph_capture_exception_test: the second record is cached ok
+graph_capture_exception_test: record rejects the body's CUDA error ok
+graph_capture_exception_test: cleanup left no CUDA error ok
+graph_capture_exception_test: retry after the body's CUDA error ok
+graph_capture_exception_test: begin before invalidation ok
+graph_capture_exception_test: invalidate capture ok
+graph_capture_exception_test: end rejects invalidated capture ok
+graph_capture_exception_test: no second end after invalidation ok
+graph_capture_exception_test: record after invalidation ok
+graph_capture_exception_test: record rejects an invalidating body ok
+graph_capture_exception_test: abandoning invalid capture left no CUDA error ok
+graph_capture_exception_test: retry after an invalidating body ok
+pool_stress: 15 workers + host, 5 s, run_split_multi_native
+pool_stress: 0 of 2000 warm-up batches never reached their ready point
+pool_stress: 8731 batches (136 after the workers slept), 0 jobs not run, 0 outputs not equal to the first run's, 31902 idle jobs run, 0 still running after a batch or a stop
+pool_stress OK
+peer projection plan passed
+PASS
+basalt: expert pool: comparing 3 and 8 workers over 128 warm-up and 1024 measured CPU decode batches
+basalt: expert pool: 8 active workers (measured 3: 34.238 ms/GB, 8: 14.892 ms/GB)
+basalt: expert pool: comparing 3 and 8 workers over 128 warm-up and 1024 measured CPU decode batches
+basalt: expert pool: 8 active workers (measured 3: 31.821 ms/GB, 8: 14.430 ms/GB)
+pool_shared_test: 8 workers + host, 40 iterations per driver
+  160 batches and 60 start/finish pairs through one pool
+  tuning pool (start/finish) kept 8 of 8 workers active
+  tuning pool (run_split) kept 8 of 8 workers active
+pool_shared_test: ok
+mxfp4 dequant: 0 of 8160 values (all exponents 0..254, random codes) differ from the definition  bitwise ok
+mxfp4 avx2   dot, 48 dots at 1..72 blocks: vs ggml's scalar fallback rel 7.96e-08 max abs 9.54e-07, vs double on the dequantized row and Q8_0 act rel 1.98e-08 max abs 1.02e-06  ok
+mxfp4 avx512 dot, 48 dots at 1..72 blocks: vs ggml's scalar fallback rel 8.48e-08 max abs 8.34e-07, vs double on the dequantized row and Q8_0 act rel 2.37e-08 max abs 5.48e-07  ok
+iq2_xxs/mxfp4 at 5120 x 2304 blob 12349440  cpu rel 1.18e-02 max abs 8.36e+01 (down vs its own q8_0 h: rel 8.66e-08 max abs 9.77e-04)  ok
+down 2 tokens one thread: avx2 813 us (7.71 GB/s) vs ggml 8153 us (0.77 GB/s)
+down 2 tokens one thread: avx512 812 us (7.72 GB/s) vs ggml 8153 us (0.77 GB/s)
+mxfp4/mxfp4 (situ 4/25) at 2048 x 2048 blob  6684672  cpu rel 1.09e-02 max abs 3.86e+00 (down vs its own q8_0 h: rel 8.71e-08 max abs 4.58e-05)  ok
+mxfp4_256 multi-token nt=1: base=ok vnni=ok (bitwise vs ggml)
+mxfp4_256 multi-token nt=2: base=ok vnni=ok (bitwise vs ggml)
+mxfp4_256 multi-token nt=3: base=ok vnni=ok (bitwise vs ggml)
+mxfp4_256 multi-token nt=5: base=ok vnni=ok (bitwise vs ggml)
+mxfp4_256 multi-token nt=7: base=ok vnni=ok (bitwise vs ggml)
+mxfp4_256 multi-token nt=8: base=ok vnni=ok (bitwise vs ggml)
+native_expert_parity: 0 failures
+bench gateless CPU up T1 80.189 us 20.84 GB/s
+bench gateless CPU up T2 117.496 us 14.22 GB/s
+bench gateless CPU up T3 149.933 us 11.15 GB/s
+gateless mxfp4 cpu: rel 7.65e-03 vs float (1671 of 12288 inner values past the cap); a token alone: bitwise equal
+gateless mxfp4 gpu vs FP64: max abs 5.702e+00, max relative 3.410e+01 (-3.03261 vs -0.0864008)
+gateless mxfp4 gpu: rel 7.65e-03 vs float, 6.49e-08 vs the CPU; a token alone: bitwise equal
+gateless mxfp4 gpu: the fused up + squared ReLU kernel vs the two kernels at 1..13 entries: bitwise equal; worst vs the CPU: 6.75e-08 relative, 1.22e-04 absolute
+bench gateless mxfp4 expert 768x4096, one token: 6.0 us (559 GB/s)
+down colmajor 768x4096: max abs vs row-major (largest output) by kind: sparse 4.77e-07 (2.45), zero 0.00e+00, dense 3.05e-05 (191), mixed 3.05e-05 (181)
+down colmajor 768x4096: vs row-major max abs 3.05e-05 (1.95e-07 of the largest output), vs FP64 1.36e-07; codes nonzero 36.5%; q8_1 rows equal; all-zero rows exactly 0; reruns bitwise equal; chained = plain bitwise; alone bitwise equal; graph bitwise equal
+down colmajor 768x4096 alone on crafted rows (one column at 0, 31, 4095; none; random 18%): max abs 2.38e-07 vs row-major, 2.38e-07 vs FP64; one column and none exact
+warm DOWN 2 rows, 3 experts, 4 entries, sectors + scatter: 5.648 us/call, 887.7 logical GB/s
+warm DOWN 2 rows, 3 experts, 4 entries, mapped sectors: 4.215 us/call, 1189.5 logical GB/s
+warm DOWN 3 rows, 3 experts, 6 entries, sectors + scatter: 6.440 us/call, 778.5 logical GB/s
+warm DOWN 3 rows, 3 experts, 6 entries, mapped sectors: 4.864 us/call, 1030.7 logical GB/s
+down sectors and mapped replies vs row-major max abs 0, relative 0, vs FP64 max abs 1.621e-05, relative (nonzero) 2.967e-03, relative to row peak 1.226e-07
+down sectors 768x4096: bitwise equal to row-major at 1, 2, 3, 4, 8, 16 and 32 rows, rollback exact
+down colmajor 192x4096: max abs vs row-major (largest output) by kind: sparse 3.58e-07 (2.91), zero 0.00e+00, dense 3.05e-05 (156), mixed 2.29e-05 (154)
+down colmajor 192x4096: vs row-major max abs 3.05e-05 (1.96e-07 of the largest output), vs FP64 1.39e-07; codes nonzero 36.9%; q8_1 rows equal; all-zero rows exactly 0; reruns bitwise equal; chained = plain bitwise; alone bitwise equal; graph bitwise equal
+down colmajor 192x4096 alone on crafted rows (one column at 0, 31, 4095; none; random 18%): max abs 1.79e-07 vs row-major, 1.49e-07 vs FP64; one column and none exact
+native_expert_parity: 0 failures
+native_mmvq MXFP8 / BF16 (tensor cores, Q8_1 activations)
+  MXFP8 graph capture (Global, direct + forked pair): bitwise equal              PASS
+  MXFP8 graph capture (ThreadLocal, direct + forked pair): bitwise equal         PASS
+  MXFP8 graph capture (Relaxed, direct + forked pair): bitwise equal             PASS
+  MXFP8 UE8M0 edge scales (0x00/0xFF) + full int8 range (rel 4.84e-08)           PASS
+  MXFP8 [4096 x 3072] vs exact, 9 cols (abs 8.39e-05, rel 3.82e-08)              PASS
+  MXFP8 [4096 x 3072]: frozen single-column output                               PASS
+  MXFP8 [4096 x 3072]: producer and 1-column product                             PASS
+  MXFP8 [4096 x 3072]: producer and 4-column product                             PASS
+  MXFP8 [4096 x 3072]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [4096 x 3072]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 1536] vs exact, 9 cols (abs 7.56e-05, rel 6.00e-08)              PASS
+  MXFP8 [3072 x 1536]: frozen single-column output                               PASS
+  MXFP8 [3072 x 1536]: producer and 1-column product                             PASS
+  MXFP8 [3072 x 1536]: producer and 4-column product                             PASS
+  MXFP8 [3072 x 1536]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [3072 x 1536]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 4096] vs exact, 9 cols (abs 1.12e-04, rel 3.71e-08)              PASS
+  MXFP8 [3072 x 4096]: frozen single-column output                               PASS
+  MXFP8 [3072 x 4096]: producer and 1-column product                             PASS
+  MXFP8 [3072 x 4096]: producer and 4-column product                             PASS
+  pack frozen MXFP8 down                                                         PASS
+  paired down T=1 matches frozen columns and preserves guard                     PASS
+  paired down T=2 matches frozen columns and preserves guard                     PASS
+  paired down T=3 matches frozen columns and preserves guard                     PASS
+  paired down T=4 matches frozen columns and preserves guard                     PASS
+  MXFP8 [3072 x 4096]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [3072 x 4096]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 6144] vs exact, 9 cols (abs 9.53e-05, rel 2.52e-08)              PASS
+  MXFP8 [3072 x 6144]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [3072 x 6144]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 12288] vs exact, 9 cols (abs 1.66e-04, rel 1.98e-08)             PASS
+  MXFP8 [3072 x 12288]: frozen single-column output                              PASS
+  MXFP8 [3072 x 12288]: producer and 1-column product                            PASS
+  MXFP8 [3072 x 12288]: producer and 4-column product                            PASS
+  MXFP8 [3072 x 12288]: T-column calls bitwise equal to single-column calls      PASS
+  MXFP8 [3072 x 12288]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  native_mxfp8_pairs [3072 x K]: pack                                            PASS
+  native_mxfp8_paired_mmvq [3072 x K]: bitwise exact (1..32)                     PASS
+  native_mxfp8_full32 [3072 x K]: unpaired bitwise exact                         PASS
+  native_mxfp8_full32 [3072 x K]: paired bitwise exact                           PASS
+  native_mxfp8_mmvq_strided [3072 x K]: matches contiguous                       PASS
+  native_mxfp8_pairs [3072 x K]: pack                                            PASS
+  native_mxfp8_paired_mmvq [3072 x K]: bitwise exact (1..32)                     PASS
+  native_mxfp8_full32 [3072 x K]: unpaired bitwise exact                         PASS
+  native_mxfp8_full32 [3072 x K]: paired bitwise exact                           PASS
+  native_mxfp8_pairs: non-finite E4M3 rejected untouched                         PASS
+  native_mxfp8_mmvq_strided [3072 x K]: matches contiguous                       PASS
+  native_mxfp8_pairs [3072 x K]: pack                                            PASS
+  native_mxfp8_paired_mmvq [3072 x K]: bitwise exact (1..32)                     PASS
+  native_mxfp8_full32 [3072 x K]: unpaired bitwise exact                         PASS
+  native_mxfp8_full32 [3072 x K]: paired bitwise exact                           PASS
+  native_mxfp8_mmvq_strided [3072 x K]: matches contiguous                       PASS
+  native_mxfp8_pairs [3072 x K]: pack                                            PASS
+  native_mxfp8_paired_mmvq [3072 x K]: bitwise exact (1..32)                     PASS
+  native_mxfp8_full32 [3072 x 12288]: unpaired cleanly declined                  PASS
+  native_mxfp8_full32 [3072 x K]: paired bitwise exact                           PASS
+  native_mxfp8_mmvq_strided [3072 x K]: matches contiguous                       PASS
+  native_mxfp8_mmvq_relu2_q8_1 [M x 3072]: bitwise exact vs mmvq + relu2_q8_1 (1..16) PASS
+  native_mxfp8_mmvq_relu2_q8_1 [M x 3072]: bitwise exact vs mmvq + relu2_q8_1 (1..16) PASS
+  native_mxfp8_mmvq_relu2_q8_1 [M x 3072]: bitwise exact vs mmvq + relu2_q8_1 (1..16) PASS
+  MXFP8 [1280 x 5120] vs exact, 40 cols (abs 8.37e-05, rel 3.33e-08)             PASS
+  MXFP8 [1280 x 5120]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [1280 x 5120]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [512 x 5120] vs exact, 17 cols (abs 8.87e-05, rel 3.64e-08)              PASS
+  MXFP8 [512 x 5120]: T-column calls bitwise equal to single-column calls        PASS
+  MXFP8 [512 x 5120]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [5120 x 2304] vs exact, 17 cols (abs 6.89e-05, rel 4.83e-08)             PASS
+  MXFP8 [5120 x 2304]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [5120 x 2304]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [6144 x 5120] vs exact, 17 cols (abs 1.29e-04, rel 3.91e-08)             PASS
+  MXFP8 [6144 x 5120]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [6144 x 5120]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [4096 x 1280] vs exact, 17 cols (abs 5.58e-05, rel 8.51e-08)             PASS
+  MXFP8 [4096 x 1280]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [4096 x 1280]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [512 x 1024] vs exact, 64 cols (abs 5.13e-05, rel 9.45e-08)              PASS
+  MXFP8 [512 x 1024]: T-column calls bitwise equal to single-column calls        PASS
+  MXFP8 [512 x 1024]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 4096] vs exact, 64 cols (abs 1.10e-04, rel 4.34e-08)             PASS
+  MXFP8 [3072 x 4096]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [3072 x 4096]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 1536] vs exact, 64 cols (abs 6.33e-05, rel 6.78e-08)             PASS
+  MXFP8 [3072 x 1536]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [3072 x 1536]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [4608 x 3072] vs exact, 64 cols (abs 1.02e-04, rel 6.20e-08)             PASS
+  MXFP8 [4608 x 3072]: T-column calls bitwise equal to single-column calls       PASS
+  MXFP8 [4608 x 3072]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [18432 x 3072] vs exact, 64 cols (abs 8.92e-05, rel 5.70e-08)            PASS
+  MXFP8 [18432 x 3072]: T-column calls bitwise equal to single-column calls      PASS
+  MXFP8 [18432 x 3072]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [3072 x 12288] vs exact, 64 cols (abs 1.71e-04, rel 2.55e-08)            PASS
+  MXFP8 [3072 x 12288]: T-column calls bitwise equal to single-column calls      PASS
+  MXFP8 [3072 x 12288]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [256 x 4224] vs exact, 17 cols (abs 7.08e-05, rel 3.33e-08)              PASS
+  MXFP8 [256 x 4224]: T-column calls bitwise equal to single-column calls        PASS
+  MXFP8 [256 x 4224]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  MXFP8 [256 x 512] vs exact, 33 cols (abs 3.43e-05, rel 1.12e-07)               PASS
+  MXFP8 [256 x 512]: T-column calls bitwise equal to single-column calls         PASS
+  MXFP8 [256 x 512]: packed activations: records as the host lays them out, products bitwise equal to single-column calls, no stray writes PASS
+  BF16 [1024 x 5120] vs exact, 33 cols (abs 5.83e-07, rel 9.27e-09)              PASS
+  BF16 [1024 x 5120]: T-column calls bitwise equal to single-column calls        PASS
+  BF16 [1024 x 5120]: 8-byte-aligned weights bitwise equal to 16-byte-aligned    PASS
+  BF16 [128 x 160] vs exact, 17 cols (abs 8.95e-08, rel 4.30e-08)                PASS
+  BF16 [128 x 160]: T-column calls bitwise equal to single-column calls          PASS
+  BF16 [128 x 160]: 8-byte-aligned weights bitwise equal to 16-byte-aligned      PASS
+  BF16 [256 x 4192] vs exact, 17 cols (abs 4.63e-07, rel 8.64e-09)               PASS
+  BF16 [256 x 4192]: T-column calls bitwise equal to single-column calls         PASS
+  BF16 [256 x 4192]: 8-byte-aligned weights bitwise equal to 16-byte-aligned     PASS
+  MXFP8 pair 2x[2304 x 5120] (T<=40): bitwise equal to two native_mmvq calls     PASS
+  MXFP8 pair 2x[512 x 256] (T<=33): bitwise equal to two native_mmvq calls       PASS
+  MXFP8 grouped 3x[64 x 256]: bitwise vs single (max abs 0.0e+00 rel 0.0e+00)    PASS
+  MXFP8 grouped 3x[64 x 256] vs fp64 CPU (max abs 2.93e-05, rel 1.42e-07)        PASS
+  MXFP8 grouped 8x[1024 x 4096]: bitwise vs single (max abs 0.0e+00 rel 0.0e+00) PASS
+  MXFP8 grouped 8x[1024 x 4096] vs fp64 CPU (max abs 6.91e-05, rel 2.93e-08)     PASS
+prefill::mmq MXFP8 (FP8 block-scaled tensor cores, MXFP8 activations)
+  mmq: MXFP8 supported, fits, q8 buffers hold its planes                         PASS
+  mmq quantize: row r of the planes is row ids[r] of x                           PASS
+  mmq MXFP8 [1280 x 5120] x 300 rows vs exact sums over its planes (worst 7.90e-07, bound 4.9e-06) PASS
+  mmq MXFP8 clamped SwiGLU planes within E4M3 rounding of h (worst 0.94 of it)   PASS
+  mmq: MXFP8 supported, fits, q8 buffers hold its planes                         PASS
+  mmq quantize: row r of the planes is row ids[r] of x                           PASS
+  mmq MXFP8 [512 x 2304] x 77 rows vs exact sums over its planes (worst 6.24e-07, bound 2.3e-06) PASS
+  mmq MXFP8 clamped SwiGLU planes within E4M3 rounding of h (worst 0.94 of it)   PASS
+all passed
+n_in 3072 rows 262144 copy: 0 of 9259008 levels and 0 scales differ from the CPU fit
+spread T=1   exact=   1725 ( 0.7%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   971 us  vhead=   322 us  x3.02  OK
+        split: 0 bad, rescored rows/column 2573 at each shard's cutoff, 2343 at their max
+spread T=2   exact=   1432 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   973 us  vhead=   327 us  x2.98  OK
+spread T=3   exact=   1396 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   974 us  vhead=   333 us  x2.92  OK
+spread T=4   exact=   1368 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   975 us  vhead=   339 us  x2.88  OK
+        split: 0 bad, rescored rows/column 2326 at each shard's cutoff, 2083 at their max
+spread T=5   exact=   1352 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   977 us  vhead=   350 us  x2.79  OK
+spread T=6   exact=   1348 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   978 us  vhead=   359 us  x2.73  OK
+spread T=7   exact=   1375 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   978 us  vhead=   367 us  x2.67  OK
+spread T=8   exact=   1373 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   979 us  vhead=   376 us  x2.60  OK
+spread T=9   exact=   1359 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1055 us  vhead=   394 us  (8x=   673 us)  x2.68  OK
+        split: 0 bad, rescored rows/column 2266 at each shard's cutoff, 2074 at their max
+spread T=12  exact=   1342 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1090 us  vhead=   423 us  (8x=   696 us)  x2.58  OK
+spread T=16  exact=   1370 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1131 us  vhead=   488 us  (8x=   737 us)  x2.32  OK
+spread T=32  exact=   1391 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1542 us  vhead=  1025 us  (8x=  1439 us)  x1.50  OK
+spread T=40  exact=   1385 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  2503 us  vhead=  1230 us  (8x=  1790 us)  x2.03  OK
+spread T=64  exact=   1375 ( 0.5%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  3026 us  vhead=  1933 us  (8x=  2836 us)  x1.57  OK
+        split: 0 bad, rescored rows/column 2306 at each shard's cutoff, 2163 at their max
+tp_allmax_f32 p2p: skipped (--diag-tensor-link p2p: no verified peer access both ways between GPU 0 and GPU 1 (0/0))
+tp_allmax_f32 host: 0 bad  OK
+n_in 3072 rows 262144 copy: 0 of 9259008 levels and 0 scales differ from the CPU fit
+flat   T=1   exact=   1725 ( 0.7%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   971 us  vhead=   321 us  x3.02  OK
+        split: 0 bad, rescored rows/column 2573 at each shard's cutoff, 2343 at their max
+flat   T=2   exact= 131934 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   973 us  vhead=  1310 us  x0.74  OK
+flat   T=3   exact=  88397 (33.7%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   973 us  vhead=  1323 us  x0.74  OK
+flat   T=4   exact= 131834 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   975 us  vhead=  1337 us  x0.73  OK
+        split: 0 bad, rescored rows/column 132255 at each shard's cutoff, 132140 at their max
+flat   T=5   exact= 105726 (40.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   975 us  vhead=  1395 us  x0.70  OK
+flat   T=6   exact= 131795 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   978 us  vhead=  1415 us  x0.69  OK
+flat   T=7   exact= 150417 (57.4%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   979 us  vhead=  1439 us  x0.68  OK
+flat   T=8   exact= 131785 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=   979 us  vhead=  1456 us  x0.67  OK
+flat   T=9   exact= 117281 (44.7%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1056 us  vhead=  1475 us  (8x=  1748 us)  x0.72  OK
+        split: 0 bad, rescored rows/column 117770 at each shard's cutoff, 117652 at their max
+flat   T=12  exact= 131751 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1090 us  vhead=  2496 us  (8x=  2750 us)  x0.44  OK
+flat   T=16  exact= 131755 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1132 us  vhead=  2617 us  (8x=  2865 us)  x0.43  OK
+flat   T=32  exact= 131782 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  1543 us  vhead=  5278 us  (8x=  5684 us)  x0.29  OK
+flat   T=40  exact= 131766 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  2504 us  vhead=  6529 us  (8x=  7094 us)  x0.38  OK
+flat   T=64  exact= 131758 (50.3%)  missed=0 off=0 argmax=0 wbad=0 skip=0 graph=0 stride=0 depth=0  mmvq=  3030 us  vhead= 10419 us  (8x= 11306 us)  x0.29  OK
+        split: 0 bad, rescored rows/column 132221 at each shard's cutoff, 132139 at their max
+tp_allmax_f32 p2p: skipped (--diag-tensor-link p2p: no verified peer access both ways between GPU 0 and GPU 1 (0/0))
+tp_allmax_f32 host: 0 bad  OK
+idx_scores fp64 parity: max_abs=2.060e-07 max_rel=1.789e-05
+IDXHASH depth=1024 top_k=512 rows=16 8f25bf1a41e564e1
+IDXHASH depth=1024 top_k=512 rows=1 c1e7589458f5a63d
+IDXHASH depth=1024 top_k=512 rows=2 b45d71da1646a909
+IDXHASH depth=1024 top_k=512 rows=3 cf2487b400661976
+IDXHASH depth=1024 top_k=512 rows=4 7e7511517ff56d3a
+IDXHASH depth=1024 top_k=512 rows=8 e921690fcff4e056
+IDXHASH depth=2300 top_k=2048 rows=16 7b64fea038188ba8
+IDXHASH depth=2300 top_k=2048 rows=1 cd1d0a1679649177
+IDXHASH depth=2300 top_k=2048 rows=2 3786a9ad3509b4d9
+IDXHASH depth=2300 top_k=2048 rows=3 3454d9acbc5753e2
+IDXHASH depth=2300 top_k=2048 rows=4 781393c9099c05c1
+IDXHASH depth=2300 top_k=2048 rows=8 9e7d6136da9fdba8
+IDXHASH depth=150000 top_k=2048 rows=16 8a43b1477104b013
+IDXHASH depth=150000 top_k=2048 rows=1 01d8e310fd56ff2e
+IDXHASH depth=150000 top_k=2048 rows=2 394aa8306326da0c
+IDXHASH depth=150000 top_k=2048 rows=3 cec4bf3f31b97012
+IDXHASH depth=150000 top_k=2048 rows=4 e57461886e7e045b
+IDXHASH depth=150000 top_k=2048 rows=8 ff1c4feaf695822d
+IDXHASH depth=300000 top_k=2048 rows=16 c15281bdbb5f91af
+IDXHASH depth=300000 top_k=2048 rows=1 41f59982b685b2cb
+IDXHASH depth=300000 top_k=2048 rows=2 9022f9b8622ffafb
+IDXHASH depth=300000 top_k=2048 rows=3 f106f39fbcf9d553
+IDXHASH depth=300000 top_k=2048 rows=4 1892c0d15f4afbe9
+IDXHASH depth=300000 top_k=2048 rows=8 9c0c8b8547d35f3c
+IDXHASH depth=500000 top_k=2048 rows=16 56eaa4c85f8ef970
+IDXHASH depth=500000 top_k=2048 rows=1 8f83e42abf865ce2
+IDXHASH depth=500000 top_k=2048 rows=2 fab936462014bb0c
+IDXHASH depth=500000 top_k=2048 rows=3 f1f8ec104e2b8a92
+IDXHASH depth=500000 top_k=2048 rows=4 1630a12f7adb6dfe
+IDXHASH depth=500000 top_k=2048 rows=8 bf90556e0c5c667a
+idx_panels R=32 keys=2048 ld=2048 top_k=512 pos0=0 strided=0 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=32 keys=2048 ld=2048 top_k=2048 pos0=0 strided=0 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=32 keys=2049 ld=2050 top_k=2048 pos0=0 strided=0 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=32 keys=2049 ld=2050 top_k=2048 pos0=100 strided=1 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=32 keys=4096 ld=4096 top_k=2048 pos0=123 strided=0 cs=0 (diffs=0/6145 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=128 keys=4096 ld=4096 top_k=2048 pos0=0 strided=0 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=128 keys=16384 ld=16384 top_k=2048 pos0=512 strided=1 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=192 keys=4096 ld=4096 top_k=2048 pos0=77 strided=0 cs=0 (diffs=0/0 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=192 keys=65536 ld=65536 top_k=2048 pos0=60000 strided=0 cs=1 (diffs=0/11538528 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=1024 keys=16384 ld=16384 top_k=2048 pos0=15000 strided=0 cs=1 (diffs=0/15884800 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=1024 keys=65536 ld=65536 top_k=2048 pos0=64512 strided=0 cs=1 (diffs=0/66585088 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels R=1024 keys=65536 ld=65536 top_k=2048 pos0=64512 strided=1 cs=1 (diffs=0/66585088 oob=0 max_abs=0.000e+00 max_ulp=0)
+idx_panels subrange 128+64 (diffs=0/690528 oob=0 max_abs=0.000e+00)
+idx_kchunk R=160 keys=65000 k_chunk=16384 nkc=4 strided=0 (sel_diffs=0)
+idx_kchunk R=160 keys=65536 k_chunk=16384 nkc=4 strided=1 (sel_diffs=0)
+idx_kchunk R=64 keys=65536 k_chunk=7680 nkc=9 strided=0 (sel_diffs=0)
+idx_panels_split >700K (keys=860160 split=522240 nkc=9 diffs=0)
+TOPKHASH panel_524289 9f5b0096983ca044
+TOPKHASH panel_1048576 211cd5ca5bec16f3
+TOPKHASH group_262241 d0891b8a90832eba
+TOPKHASH group_524288 80ad1679e5a3907f
+TOPKHASH group_524385 8ef90fe040b1a691
+TOPKHASH group_1048576 e9665dafd9d3f1b0
+TOPKHASH random_2049                74f2dc0e835f4a23
+TOPKHASH random_4096_r4             82303f62ef551779
+TOPKHASH random_unaligned1          40bb87d9c63438ac
+TOPKHASH random_unaligned3          b8fd4d4175caf360
+TOPKHASH random_65536_r4_2stage     7a93a5e401faffa8
+TOPKHASH random_65536_null_scratch  66e5ff90293e3137
+TOPKHASH random_partial_last_chunk  c3958c73d1073de6
+TOPKHASH random_131072_r1_2stage    428ef5aa80acfa01
+TOPKHASH random_32768_topk10000     8e95d73a575ed079
+TOPKHASH all_zeros_fallback_1stage  d0367c182d8bd983
+TOPKHASH all_zeros_fallback_2stage  d0367c182d8bd983
+TOPKHASH huge_boundary_tie_1stage   3759cdff5bf0c99a
+TOPKHASH huge_boundary_tie_2stage   bb3819eaefae9a40
+TOPKHASH neg_and_signed_zero        ab6af53f43020fe7
+TOPKHASH random_150000_r1           7155f339def72090
+TOPKHASH random_300000_r4           29b7cc33b0281904
+TOPKHASH random_500000_r1           d5d4d17c810d0e74
+TOPKHASH random_500000_r4           cfafa9a6fbc5ba16
+TOPKHASH boundary_tie_500000_r1     bb3819eaefae9a40
+TOPKHASH boundary_tie_300000_r4     6d22affeb1e30cab
+TOPKHASH all_zeros_500000_r1        d0367c182d8bd983
+TOPKHASH signed_zero_500000_r1      d42666f2b2f02fd2
+TOPKHASH tail_one_key_65537_r1      746a3c652cc3fefa
+TOPKHASH tail_one_key_ties_65537_r1 bb3819eaefae9a40
+TOPKHASH clustered_60000_r1         a7d58984c4e5278a
+TOPKHASH clustered_500000_r2        b428ecafc0da489f
+TOPKHASH tail_partial_82000_ties_r1 bb3819eaefae9a40
+TOPKHASH random_200000_r2           d2bd819666b1df94
+TOPKHASH random_200000_topk3000_r1  4b1c7aff7ff97797
+TOPKHASH few_positive_100000_r4     c358fb56e8524cf6
+TOPKHASH clustered_240000_r4        a1d40b276a6f15a3
+TOPKHASH two_random_r128_20000      27e1d718f3f40d1b
+TOPKHASH two_random_r128_70000      128847a6ae36838a
+TOPKHASH two_unaligned3_r128_30000  b40cc36a194ae524
+TOPKHASH two_boundary_tie_r128_70000 ca01ee6a37a6d683
+TOPKHASH two_bin_5800_ties_r128     ca01ee6a37a6d683
+TOPKHASH two_bin_6250_ties_fallback ca01ee6a37a6d683
+TOPKHASH two_bin_5000_distinct_r128 5a8aa5266e2a409d
+TOPKHASH two_bin_7000_distinct_fallbk ffa5c3bd6eaf2ba3
+TOPKHASH two_bin_5000_above300_r128 6d8852de404edf4d
+TOPKHASH two_all_zeros_r128         dc1d1b62ab080383
+TOPKHASH two_neg_signed_zero_r128   555f1daa39afdac0
+TOPKHASH two_topk3000_r128          bc084b713803f93c
+TOPKHASH two_topk5000_fallback_r128 ae951bd3daad9759
+TOPKHASH two_n_8500_r128            cf1c68eba2227eb8
+TOPKHASH two_whole_tiles_r128       99e98513ff863f44
+TOPKHASH two_tiles_and_four_r128    6aec37d277b698f2
+TOPKHASH two_exponential_r128_70000 f6709a6385f66c84
+TOPKHASH two_exponential_unaligned3 c7a2fd1b8c20d430
+TOPKHASH two_exponential_topk3000_r128 8280100da9ad1a14
+TOPKHASH two_exponential_r128_150000 bc0b69655a7c79c2
+TOPKHASH chunk_random_r32_150000    caaf6bcc910f61b1
+TOPKHASH chunk_exponential_r32_150000 5de5c597f2bf1f38
+TOPKHASH chunk_boundary_tie_r32_150000 1306aa53ffc8a9c3
+TOPKHASH chunk_all_zeros_r32_150000 1ae7cd9b0177c383
+TOPKHASH chunk_bin_5800_ties_r32    1306aa53ffc8a9c3
+TOPKHASH chunk_bin_6250_ties_r32    1306aa53ffc8a9c3
+TOPKHASH chunk_exponential_partial_r32 1955472b05c32a71
+TOPKHASH chunk_exponential_unaligned3 486548fa4a738359
+TOPKHASH chunk_exponential_topk3000_r32 5086546c758a1a05
+TOPKHASH chunk_exponential_r16_400000 8c23121f3450df7d
+TOPKHASH chunk_boundary_tie_r16_400000 bed0f0c53799b023
+TOPKHASH sampled_exactly_topk_r512  3375eed17cd16ed3
+TOPKHASH mixed_depths_random         73279629ffe8d5a5
+TOPKHASH mixed_depths_ties           ccb28ac73f04d3a5
+idx_segs slots=4 rows=10 bucket=65536 kernels=8 -> 4
+idx_segs slots=5 rows=12 bucket=1048576 kernels=20 -> 3
+idx_segs slots=4 rows=10 bucket=8192 kernels=8 -> 2
+idx_segs slots=4 rows=10 bucket=8192 kernels=8 -> 2
+idx_segs slots=9 rows=51 bucket=8192 kernels=18 -> 10
+idx_segs slots=24 rows=24 bucket=32768 kernels=96 -> 8
+idx_segs slots=24 rows=24 bucket=32768 kernels=96 -> 8
+idx_segs slots=24 rows=96 bucket=65536 kernels=96 -> 24
+sdsa_attend fp64 parity (fmt=0, nk=2048): max_abs=1.466e-03 max_rel=3.897e-03 rows_max_abs=4.838e-04 mc_rows_max_abs=2.022e-03 mc_bf16_diff=5.252e-03
+sdsa_attend fp64 parity (fmt=1, nk=2048): max_abs=1.631e-03 max_rel=4.713e-03 rows_max_abs=1.113e-05 mc_rows_max_abs=9.852e-05 mc_bf16_diff=8.229e-03
+sdsa_attend fp64 parity (fmt=2, nk=2048): max_abs=1.432e-03 max_rel=4.198e-03 rows_max_abs=1.474e-03 mc_rows_max_abs=5.209e-03 mc_bf16_diff=1.330e-03
+sdsa_attend_rows stress (fmt=1 H=8 max_abs=1.59e-03 max_rel=8.50e-04 bf16_rel=7.82e-02)
+sdsa_attend_rows stress (fmt=1 H=16 max_abs=1.58e-02 max_rel=8.50e-04 bf16_rel=4.05e-02)
+sdsa_attend_rows stress (fmt=0 H=8 max_abs=5.23e-02 max_rel=2.46e-02 bf16_rel=8.21e-02)
+sdsa_attend_rows stress (fmt=0 H=16 max_abs=9.71e-02 max_rel=2.11e-02 bf16_rel=5.49e-02)
+sdsa_attend_rows tiny weights fmt=0 heads=8: 0 of 2048 not finite, max_abs=0.000e+00
+sdsa_attend_rows tiny weights fmt=0 heads=16: 0 of 4096 not finite, max_abs=0.000e+00
+sdsa_attend_rows tiny weights fmt=1 heads=8: 0 of 2048 not finite, max_abs=0.000e+00
+sdsa_attend_rows tiny weights fmt=1 heads=16: 0 of 4096 not finite, max_abs=0.000e+00
+mistral5_sdsa_parity: all passed
+step write vs FP64: max abs 4.503e-07 relative 1.252e-03
+step read 0 vs FP64: max abs 5.150e-07 relative 2.554e-04
+step read 1 vs FP64: max abs 7.548e-07 relative 5.118e-04
+bench published read T4 2.898 us 187.6 effective GB/s
+bench stream_step write + 2 reads + q8_1, 4 rows: 2.83 us 187.0 GB/s
+bench relu2_q8_1 4096 values (the shared expert's window row): 1.6 us
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T1 full 27.373 us, main 20.340 us, helper 8.335 us, 2153.1/1751.4 logical GB/s
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T2 full 28.050 us, main 20.625 us, helper 8.351 us, 2123.4/1748.0 logical GB/s
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T3 full 31.270 us, main 22.468 us, helper 8.328 us, 1949.2/1752.8 logical GB/s
+peer product vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench projection T4 full 32.214 us, main 23.028 us, helper 8.248 us, 1901.8/1770.0 logical GB/s
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T1 paired 83.709 us, main 34.358 us, helper 14.717 us, 1699.5/1322.6 effective GB/s (logical weights)
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T2 paired 90.408 us, main 35.785 us, helper 15.127 us, 1631.8/1286.8 effective GB/s (logical weights)
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T3 paired 92.265 us, main 37.367 us, helper 15.893 us, 1562.7/1224.7 effective GB/s (logical weights)
+split MLP vs FP64: max abs 0.000e+00 relative 0.000e+00
+bench split MLP T4 paired 92.754 us, main 38.852 us, helper 16.399 us, 1503.0/1186.9 effective GB/s (logical weights)
+latent_combine vs FP64: max abs 6.186e-07 relative 2.572e-04
+bench latent_combine T1 1.643 us 22.5 effective GB/s
+bench latent_combine T4 1.647 us 84.0 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.272e-04
+bench mapped T1 4.259 -> 4.087 us 9.0 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.272e-04
+bench mapped T2 4.784 -> 4.113 us 17.2 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.572e-04
+bench mapped T3 5.943 -> 5.016 us 20.8 effective GB/s
+latent_merge_mapped vs FP64: max abs 5.524e-07 relative 2.572e-04
+bench mapped T4 5.890 -> 5.004 us 27.7 effective GB/s
+bench moe_merge 1 host pairs x 768: 2.87 us, 1.07 GB/s
+bench moe_merge 4 host pairs x 768: 4.35 us, 2.83 GB/s
+bench moe_merge 16 host pairs x 768: 10.15 us, 4.84 GB/s
+bench moe_merge 40 host pairs x 768: 22.59 us, 5.44 GB/s
+bench moe_merge_combine (4x10x768 mixed): sep 11.24 us (12.02 GB/s) -> fused 5.93 us (22.80 GB/s)
+parity moe_merge_combine vs FP64 ref: max_abs 9.12e-07, max_rel 9.01e-06 (vs sep: bit-exact)
+bench peer suffix T1 4.804 us, 469.4 logical GB/s
+bench peer suffix T2 1.583 us, 562.8 logical GB/s
+bench peer suffix T3 1.719 us, 639.9 logical GB/s
+bench peer suffix T4 1.815 us, 720.9 logical GB/s
+prompt convolution vs FP64: max abs 1.995e-07 relative 3.846e-02
+bench gdp_conv_prompt 600 rows x 16896: 38.72 us, 2094 effective GB/s
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=64: out(cos=0.999993 l2_rel=3.75e-03 max_abs=1.01e-04 rel_f1e-2=7.30e-03 rel_gt1e-3=6.75e-02[n=79715] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.44e-04 rel_f1e-2=6.30e-02 rel_gt1e-3=6.00e-01[n=193323] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=64: out(cos=0.999993 l2_rel=3.75e-03 max_abs=1.01e-04 rel_f1e-2=7.30e-03 rel_gt1e-3=6.75e-02[n=79715] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.44e-04 rel_f1e-2=6.30e-02 rel_gt1e-3=6.00e-01[n=193323] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=64: out(cos=1.000000 l2_rel=1.18e-07 max_abs=4.04e-09 rel_f1e-2=2.20e-07 rel_gt1e-3=1.69e-06[n=79715] bad=0) st(cos=1.000000 l2_rel=8.82e-08 max_abs=3.92e-08 rel_f1e-2=1.54e-06 rel_gt1e-3=1.60e-05[n=193323] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=2049: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.15e-03 max_abs=8.17e-04 rel_f1e-2=6.31e-02 rel_gt1e-3=6.05e-01[n=193034] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=2049: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.15e-03 max_abs=8.17e-04 rel_f1e-2=6.31e-02 rel_gt1e-3=6.05e-01[n=193034] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=2049: out(cos=1.000000 l2_rel=1.19e-07 max_abs=5.17e-09 rel_f1e-2=2.44e-07 rel_gt1e-3=2.10e-06[n=2514431] bad=0) st(cos=1.000000 l2_rel=8.72e-08 max_abs=2.87e-08 rel_f1e-2=1.64e-06 rel_gt1e-3=1.27e-05[n=193034] bad=0)
+gdp_scan_tc_prompt strip_inv R=2049 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2049 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt split_inv R=2049 cut=1024: bitwise_ok
+gdp_scan_tc_prompt split_delta cut=1025 vs single R=2049: out(cos=0.999998 l2_rel=2.17e-03 max_abs=1.26e-04 rel_f1e-2=9.16e-03 rel_gt1e-3=9.98e-02[n=2514484] bad=0) st(cos=0.999993 l2_rel=3.78e-03 max_abs=1.04e-03 rel_f1e-2=6.57e-02 rel_gt1e-3=6.18e-01[n=193039] bad=0)
+gdp_scan_tc_prompt split_delta cut=1025 vs FP64_CPU R=2049: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.15e-04 rel_f1e-2=1.03e-02 rel_gt1e-3=9.21e-02[n=2514431] bad=0) st(cos=0.999995 l2_rel=3.25e-03 max_abs=8.42e-04 rel_f1e-2=6.52e-02 rel_gt1e-3=5.42e-01[n=193034] bad=0)
+gdp_scan_tc_prompt offset_inv R=2049 r0=7: bitwise_ok
+gdp_scan_tc_prompt sep_state_inv R=2049: bitwise_ok
+gdp_scan_tc_prompt null_out_inv R=2049: bitwise_ok
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=2111: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.11e-04 rel_f1e-2=9.21e-03 rel_gt1e-3=7.41e-02[n=2587463] bad=0) st(cos=0.999995 l2_rel=3.32e-03 max_abs=9.70e-04 rel_f1e-2=6.86e-02 rel_gt1e-3=4.95e-01[n=193075] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=2111: out(cos=0.999992 l2_rel=3.89e-03 max_abs=1.11e-04 rel_f1e-2=9.21e-03 rel_gt1e-3=7.41e-02[n=2587464] bad=0) st(cos=0.999995 l2_rel=3.32e-03 max_abs=9.70e-04 rel_f1e-2=6.86e-02 rel_gt1e-3=4.95e-01[n=193075] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=2111: out(cos=1.000000 l2_rel=1.19e-07 max_abs=4.06e-09 rel_f1e-2=2.80e-07 rel_gt1e-3=2.44e-06[n=2587464] bad=0) st(cos=1.000000 l2_rel=9.05e-08 max_abs=4.09e-08 rel_f1e-2=1.52e-06 rel_gt1e-3=1.17e-05[n=193075] bad=0)
+gdp_scan_tc_prompt strip_inv R=2111 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2111 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt H=24 ld=18432 vs FP32_GPU R=16384: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.28e-04 rel_f1e-2=1.10e-02 rel_gt1e-3=9.69e-02[n=20094026] bad=0) st(cos=0.999994 l2_rel=3.33e-03 max_abs=9.49e-04 rel_f1e-2=7.13e-02 rel_gt1e-3=5.04e-01[n=193168] bad=0)
+gdp_scan_tc_prompt H=24 ld=18432 vs FP64_CPU R=16384: out(cos=0.999992 l2_rel=3.90e-03 max_abs=1.28e-04 rel_f1e-2=1.10e-02 rel_gt1e-3=9.69e-02[n=20094028] bad=0) st(cos=0.999994 l2_rel=3.33e-03 max_abs=9.49e-04 rel_f1e-2=7.13e-02 rel_gt1e-3=5.04e-01[n=193168] bad=0)
+gdp_scan_fp32_gpu  H=24 ld=18432 vs FP64_CPU R=16384: out(cos=1.000000 l2_rel=1.19e-07 max_abs=4.44e-09 rel_f1e-2=2.87e-07 rel_gt1e-3=2.53e-06[n=20094028] bad=0) st(cos=1.000000 l2_rel=8.64e-08 max_abs=3.64e-08 rel_f1e-2=2.15e-06 rel_gt1e-3=1.31e-05[n=193168] bad=0)
+bench gdp_scan_tc_prompt R=16384 H=24 ld=18432 (62.3 MiB strip): gram+scan=7.741 ms tc=3.414 ms (2.27x, 247.7 vs 109.2 ms/32L)
+gdp_scan_tc_prompt strip_inv R=2064 chunks=128->16: bitwise_ok
+gdp_scan_tc_prompt strip_inv R=2064 chunks=128->8: bitwise_ok
+gdp_scan_tc_prompt prefix_inv R=64_vs_128[0..63]: bitwise_ok
+gdp_scan_tc_prompt zero_decay(15,37) vs FP32_GPU R=64: out(cos=0.999993 l2_rel=3.72e-03 max_abs=9.33e-05 rel_f1e-2=7.71e-03 rel_gt1e-3=6.93e-02[n=77717] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.42e-04 rel_f1e-2=6.07e-02 rel_gt1e-3=4.72e-01[n=193264] bad=0)
+gdp_scan_tc_prompt zero_decay(15,37) vs FP64_CPU R=64: out(cos=0.999993 l2_rel=3.72e-03 max_abs=9.33e-05 rel_f1e-2=7.71e-03 rel_gt1e-3=6.93e-02[n=77717] bad=0) st(cos=0.999995 l2_rel=3.27e-03 max_abs=9.42e-04 rel_f1e-2=6.07e-02 rel_gt1e-3=4.72e-01[n=193264] bad=0)
+gdp_scan_fp32_gpu  zero_decay(15,37) vs FP64_CPU R=64: out(cos=1.000000 l2_rel=1.15e-07 max_abs=4.04e-09 rel_f1e-2=2.09e-07 rel_gt1e-3=1.82e-06[n=77717] bad=0) st(cos=1.000000 l2_rel=8.81e-08 max_abs=3.77e-08 rel_f1e-2=1.54e-06 rel_gt1e-3=1.19e-05[n=193264] bad=0)
+gdp segments in one launch: each the bits of its own window
+gdp_commit vs FP64: max abs 2.90e-08, max relative 6.61e-02
+prompt scan output vs FP64: max abs 4.802e-09 relative 4.949e-03
+prompt scan state vs FP64: max abs 3.353e-08 relative 9.686e-02
+gdp_scan vs FP64: output 2.43e-07 state 9.80e-07; gdp_scan_prompt: output 2.41e-07 state 1.01e-06
+bench gdp_prep 2048 rows x 24 heads: 251 us
+bench gdp_scan 2048 rows x 24 heads: 1528 us
+bench gdp_gram 2048 rows x 24 heads: 117.4 us, 884 effective GB/s
+bench gdp_scan_prompt 2048 rows x 24 heads: 856.3 us, 182 effective GB/s
+bench gate norm + projection T1 4.104 us 1185.7 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T2 4.551 us 1069.2 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T3 4.707 us 1033.7 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T4 4.811 us 1011.4 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gate norm + projection T16 8.860 us 549.2 GB/s; 0 of 64 direct and 0 of 64 replayed runs differ from the plain launches
+bench gdp_commit 1 rows: separate 54.69 us, together 20.03 us (2602 effective GB/s, warm)
+bench gdp_commit 2 rows: separate 77.26 us, together 34.30 us (1571 effective GB/s, warm)
+bench gdp_commit 3 rows: separate 98.86 us, together 49.43 us (1126 effective GB/s, warm)
+idx_select_batch pass=16 layout=0 picks=32768 hash=fe353fc7ce623cbc
+bench idx_select_batch direct 12.67 us replay 16.53 us (118.1 effective key GB/s)
+idx_select_batch pass=16 layout=1 picks=32768 hash=54045034df40d716
+idx_select_batch pass=16 layout=2 picks=32768 hash=398f771a626c2311
+idx_select_batch pass=5 layout=0 picks=32768 hash=fe353fc7ce623cbc
+idx_select_batch pass=5 layout=1 picks=32768 hash=54045034df40d716
+idx_select_batch pass=5 layout=2 picks=32768 hash=398f771a626c2311
+sdsa_store_batch fmt=0 rows=1: KV vs FP64 max abs 6.199e-02 relative 5.743e-02, 1.37 us (5.4 GB/s)
+sdsa_store_batch fmt=0 rows=10: KV vs FP64 max abs 6.248e-02 relative 5.880e-02, 1.37 us (53.7 GB/s)
+sdsa_store_batch fmt=0 rows=16: KV vs FP64 max abs 6.248e-02 relative 5.880e-02, 1.37 us (85.5 GB/s)
+kv_store fp8: max |stored - value| 0.1250
+sdsa_attend fp8: max rel err 2.81e-03
+sdsa_attend_rows fp8: max rel err 2.81e-03, against the chunked kernel 0.00e+00
+sdsa_attend with a row table: the same bits
+sdsa cells 720 bytes apart in one range: the same bits
+bench idx_scores 2048 rows x 16384 keys: 146 us
+bench idx_topk 2048 rows x 16384 keys: 267 us
+bench sdsa_attend 2048 rows x 2048 keys x 16 heads: 3448 us
+bench sdsa_attend 1 row x 1024 keys x 16 heads: 7.5 us
+bench sdsa_attend 1 row x 2048 keys x 16 heads: 8.2 us
+bench sdsa_attend_rows 2048 rows x 2048 keys x 16 heads: 1443 us
+bench decode  1 rows x 131072 keys: idx_scores 14 us, idx_topk 14 us, sdsa_attend 9 us
+bench decode  6 rows x 131072 keys: idx_scores 28 us, idx_topk 19 us, sdsa_attend 15 us
+bench decode 16 rows x 131072 keys: idx_scores 20 us, idx_topk 34 us, sdsa_attend 29 us
+sdsa_store_batch fmt=1 rows=1: KV vs FP64 max abs 7.757e-03 relative 6.879e-01, 1.35 us (5.4 GB/s)
+sdsa_store_batch fmt=1 rows=10: KV vs FP64 max abs 7.853e-03 relative 1.000e+00, 1.34 us (54.6 GB/s)
+sdsa_store_batch fmt=1 rows=16: KV vs FP64 max abs 7.856e-03 relative 1.000e+00, 1.40 us (84.1 GB/s)
+kv_store int8: max |stored - value| 0.0118
+sdsa_attend int8: max rel err 3.98e-03
+sdsa_attend_rows int8: max rel err 3.98e-03, against the chunked kernel 0.00e+00
+head screen: 23/24 picks the full head's, log prob within 5.79e-03; listed rows the bits of the head
+head screen: rows repacked in place the whole pack's bytes
+mistral5_kernels_parity: all passed
